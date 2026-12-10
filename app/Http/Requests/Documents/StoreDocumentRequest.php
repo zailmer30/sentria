@@ -22,7 +22,6 @@ class StoreDocumentRequest extends FormRequest
         $maxKb = (int) config('sentria.documents.max_upload_size_kb', 51200);
         /** @var list<string> $allowedMime */
         $allowedMime = config('sentria.documents.allowed_mime_types', []);
-        $measure = $this->isMeasure();
         $ordinance = $this->isOrdinanceMeasure();
 
         return [
@@ -31,7 +30,7 @@ class StoreDocumentRequest extends FormRequest
             'confidentiality' => ['nullable', Rule::enum(Confidentiality::class)],
             'abstract' => ['nullable', 'string', 'max:5000'],
             'external_author' => ['required', 'string', 'max:255'],
-            'enacting_clause' => [$measure ? 'required' : 'nullable', 'string', 'max:5000'],
+            'enacting_clause' => ['nullable', 'string', 'max:5000'],
             'explanatory_note' => [$ordinance ? 'required' : 'nullable', 'string', 'max:10000'],
             'committee_id' => ['nullable', 'ulid', 'exists:committees,id'],
             'session_id' => ['nullable', 'ulid', 'exists:sessions,id'],
@@ -46,13 +45,6 @@ class StoreDocumentRequest extends FormRequest
                 'mimetypes:'.implode(',', $allowedMime),
             ],
         ];
-    }
-
-    private function isMeasure(): bool
-    {
-        $type = DocumentType::tryFrom((string) $this->input('document_type'));
-
-        return $type?->isMeasure() ?? false;
     }
 
     private function isOrdinanceMeasure(): bool

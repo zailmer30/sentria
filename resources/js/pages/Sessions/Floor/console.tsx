@@ -573,6 +573,7 @@ export function ConsoleControls({
     nextItem,
     previousItem = null,
     currentPackItem = null,
+    agendaItems = [],
     can,
     voting,
     hallDisplay,
@@ -587,6 +588,7 @@ export function ConsoleControls({
     nextItem: AgendaItem | null;
     previousItem?: AgendaItem | null;
     currentPackItem?: ReadingPackItem | null;
+    agendaItems?: { status: string; category?: string | null }[];
     can: Record<string, boolean>;
     voting: VotingState;
     hallDisplay?: FloorProps['hall_display'];
@@ -617,11 +619,12 @@ export function ConsoleControls({
         : previousItem
           ? null
           : 'sessions.no_previous_item';
-    const { floor, advance, retreat, adjournEnabled, showOpenVoting, showCloseVoting } = floorControlModel({
+    const { floor, advance, retreat, adjournEnabled, adjournBlockedByAgenda, showOpenVoting, showCloseVoting } = floorControlModel({
         sessionStatus: session.status,
         currentItemId,
         previousItemId: previousItem?.id ?? null,
         nextItem,
+        agendaItems,
         can,
         voting,
         t,
@@ -892,7 +895,9 @@ export function ConsoleControls({
             </div>
 
             <PanelFoot className="justify-between gap-3">
-                <p className="min-w-0 flex-1 text-xs text-ink-muted">{t('sessions.adjourn_hint')}</p>
+                <p className="min-w-0 flex-1 text-xs text-ink-muted">
+                    {t(adjournBlockedByAgenda ? 'sessions.adjourn_blocked_agenda' : 'sessions.adjourn_hint')}
+                </p>
                 <Button asChild={adjournEnabled} disabled={!adjournEnabled} variant="live" size={size}>
                     {adjournEnabled ? (
                         <Link href={`/sessions/${session.id}/adjourn`} method="post" as="button" preserveScroll>

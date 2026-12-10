@@ -86,6 +86,22 @@ it('lets a legal reviewer begin review but not register', function (): void {
             ]));
 });
 
+it('begins secretariat review when the enacting clause was left blank at filing', function (): void {
+    $secretariat = workflowActor(UserRole::Secretariat);
+    $document = Document::factory()->ofType(DocumentType::ProposedOrdinance)->create([
+        'status' => Submitted::$name,
+        'enacting_clause' => null,
+    ]);
+
+    $this->actingAs($secretariat)
+        ->post(route('documents.transition', $document), ['to' => SecretariatReview::$name])
+        ->assertRedirect(route('documents.show', $document))
+        ->assertSessionHas('success', 'documents.transitioned')
+        ->assertSessionDoesntHaveErrors('enacting_clause');
+
+    expect($document->fresh()->status)->toBeInstanceOf(SecretariatReview::class);
+});
+
 it('advances a submitted document into secretariat review', function (): void {
     $secretariat = workflowActor(UserRole::Secretariat);
     $document = Document::factory()->create(['status' => Submitted::$name]);

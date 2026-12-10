@@ -338,6 +338,17 @@ export default function BoardMemberFloor({
             <SessionAssistantPanel
                 sessionId={session.id}
                 assistant={assistant}
+                focusItem={
+                    selectedItem
+                        ? {
+                              id: selectedItem.id,
+                              item_number: selectedItem.item_number,
+                              title: selectedItem.title,
+                              description: selectedItem.description,
+                              status: selectedItem.status,
+                          }
+                        : null
+                }
                 canUseAssistant={Boolean(can.use_assistant)}
                 hideToggle={false}
                 toggleClassName={notesRailOpen ? 'xl:hidden' : undefined}

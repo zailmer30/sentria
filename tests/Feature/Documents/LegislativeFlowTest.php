@@ -64,7 +64,8 @@ it('requires the filing checklist before registering a measure', function (): vo
 
     $this->actingAs($secretariat)
         ->post(route('documents.transition', $document), ['to' => Registered::$name])
-        ->assertSessionHasErrors(['enacting_clause', 'explanatory_note', 'reference_number']);
+        ->assertSessionHasErrors(['explanatory_note', 'reference_number'])
+        ->assertSessionDoesntHaveErrors('enacting_clause');
 
     expect($document->fresh()->status)->toBeInstanceOf(SecretariatReview::class);
 });

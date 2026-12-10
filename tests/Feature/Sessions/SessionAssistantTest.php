@@ -159,6 +159,35 @@ it('returns assistant context for an in-session board member with ai.use on a vi
             ->where('assistant.document_history.0.uploaded_by', $secretariat->display_name));
 });
 
+it('follows the agenda item a member is reading instead of the item on the floor', function (): void {
+    ['member' => $member, 'session' => $session] = assistantInSessionWithDocument();
+
+    $reading = AgendaItem::factory()->create([
+        'session_id' => $session->getKey(),
+        'status' => 'pending',
+        'position' => 2,
+        'item_number' => '2',
+        'title' => 'Call to Order',
+    ]);
+
+    $this->actingAs($member)
+        ->getJson(route('sessions.assistant.show', ['session' => $session, 'agenda_item' => $reading->getKey()]))
+        ->assertOk()
+        ->assertJsonPath('current_agenda_item.id', $reading->getKey())
+        ->assertJsonPath('current_agenda_item.title', 'Call to Order');
+
+    $foreign = AgendaItem::factory()->create([
+        'status' => 'pending',
+        'position' => 1,
+        'item_number' => '1',
+        'title' => 'Other sitting',
+    ]);
+
+    $this->actingAs($member)
+        ->getJson(route('sessions.assistant.show', ['session' => $session, 'agenda_item' => $foreign->getKey()]))
+        ->assertNotFound();
+});
+
 it('withholds summary and extracted content for confidential agenda documents without grants', function (): void {
     ['secretariat' => $secretariat, 'member' => $member, 'session' => $session] = assistantInSessionWithDocument();
 

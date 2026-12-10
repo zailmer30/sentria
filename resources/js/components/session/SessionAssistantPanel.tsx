@@ -6,7 +6,7 @@ import { useTranslations } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { Link } from '@inertiajs/react';
 import { ChevronDown, Search, Sparkles, X } from 'lucide-react';
-import { FormEvent, useCallback, useId, useState, type ReactNode } from 'react';
+import { FormEvent, useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 
 export type AssistantRelatedSuggestion = {
     document_id: string;
@@ -69,9 +69,22 @@ export type SessionAssistantData = {
     document_history: AssistantVersionMeta[];
 };
 
+export type AssistantFocusItem = {
+    id: string;
+    item_number: string | null;
+    title: string;
+    description: string | null;
+    status: string;
+};
+
 type SessionAssistantPanelProps = {
     sessionId: string;
     assistant: SessionAssistantData | null;
+    /**
+     * Agenda item open in the reading pane. The panel follows this instead of
+     * staying on whatever item was current when the floor first loaded.
+     */
+    focusItem?: AssistantFocusItem | null;
     canUseAssistant: boolean;
     /** Extra classes for the floating toggle (e.g. lift above a sticky vote bar). */
     toggleClassName?: string;
@@ -128,9 +141,33 @@ function ListCard({ children }: { children: ReactNode }) {
     return <div className="rounded-[var(--radius-md)] border border-line bg-surface-alt px-3 py-2 text-sm">{children}</div>;
 }
 
+function contextForFocus(base: SessionAssistantData | null, focus: AssistantFocusItem | null | undefined): SessionAssistantData | null {
+    if (!focus || base?.current_agenda_item?.id === focus.id) {
+        return base;
+    }
+
+    return {
+        available: base?.available ?? true,
+        current_agenda_item: {
+            id: focus.id,
+            item_number: focus.item_number,
+            title: focus.title,
+            description: focus.description,
+            status: focus.status,
+        },
+        document: null,
+        summary: null,
+        document_restricted: false,
+        related_legislation: [],
+        previous_similar: [],
+        document_history: [],
+    };
+}
+
 export function SessionAssistantPanel({
     sessionId,
     assistant,
+    focusItem = null,
     canUseAssistant,
     toggleClassName,
     hideToggle = false,
@@ -147,10 +184,62 @@ export function SessionAssistantPanel({
             setUncontrolledOpen(next);
         }
     }
+    const [context, setContext] = useState<SessionAssistantData | null>(assistant);
+    const [loadingContext, setLoadingContext] = useState(false);
     const [query, setQuery] = useState('');
     const [searching, setSearching] = useState(false);
     const [searchError, setSearchError] = useState<string | null>(null);
     const [searchHits, setSearchHits] = useState<AssistantSearchHit[]>([]);
+    const shown = contextForFocus(context ?? assistant, focusItem);
+    const focusId = focusItem?.id ?? null;
+
+    useEffect(() => {
+        if (!canUseAssistant) {
+            return;
+        }
+
+        const sameItem = focusId === null || assistant?.current_agenda_item?.id === focusId;
+
+        if (!open && sameItem) {
+            setContext(assistant);
+            setLoadingContext(false);
+
+            return;
+        }
+
+        const controller = new AbortController();
+        const url = focusId
+            ? `/sessions/${sessionId}/assistant?agenda_item=${encodeURIComponent(focusId)}`
+            : `/sessions/${sessionId}/assistant`;
+
+        setLoadingContext(true);
+
+        void fetch(url, {
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+            signal: controller.signal,
+        })
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error(`assistant ${response.status}`);
+                }
+
+                return response.json() as Promise<SessionAssistantData>;
+            })
+            .then((data) => {
+                setContext(data);
+                setLoadingContext(false);
+            })
+            .catch((error: unknown) => {
+                if (error instanceof DOMException && error.name === 'AbortError') {
+                    return;
+                }
+
+                setLoadingContext(false);
+            });
+
+        return () => controller.abort();
+    }, [assistant, canUseAssistant, focusId, open, sessionId]);
     const csrf =
         typeof document !== 'undefined' ? document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') : null;
 
@@ -193,6 +282,15 @@ export function SessionAssistantPanel({
         },
         [csrf, query, sessionId, t],
     );
+
+    function clearSearch() {
+        setQuery('');
+        setSearchHits([]);
+        setSearchError(null);
+        setSearching(false);
+    }
+
+    const canClearSearch = query.trim() !== '' || searchHits.length > 0 || searchError !== null;
 
     if (!canUseAssistant) {
         return null;
@@ -254,21 +352,24 @@ export function SessionAssistantPanel({
                         </header>
 
                         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
-                            {!assistant?.available ? (
+                            {!shown?.available ? (
                                 <p className="text-sm text-ink-muted">{t('sessions.assistant.unavailable')}</p>
                             ) : (
                                 <>
                                     <ExpandableSection title={t('sessions.assistant.current_item')} defaultOpen>
-                                        {assistant.current_agenda_item ? (
+                                        {shown.current_agenda_item ? (
                                             <div className="space-y-2 text-sm">
-                                                {assistant.current_agenda_item.item_number ? (
+                                                {shown.current_agenda_item.item_number ? (
                                                     <p className="font-mono text-2xs text-ink-subtle">
-                                                        {assistant.current_agenda_item.item_number}
+                                                        {shown.current_agenda_item.item_number}
                                                     </p>
                                                 ) : null}
-                                                <p className="font-medium text-ink">{assistant.current_agenda_item.title}</p>
-                                                {assistant.current_agenda_item.description ? (
-                                                    <p className="text-ink-muted">{assistant.current_agenda_item.description}</p>
+                                                <p className="font-medium text-ink">{shown.current_agenda_item.title}</p>
+                                                {shown.current_agenda_item.description ? (
+                                                    <p className="text-ink-muted">{shown.current_agenda_item.description}</p>
+                                                ) : null}
+                                                {loadingContext ? (
+                                                    <p className="text-ink-muted">{t('sessions.assistant.loading')}</p>
                                                 ) : null}
                                             </div>
                                         ) : (
@@ -276,23 +377,23 @@ export function SessionAssistantPanel({
                                         )}
                                     </ExpandableSection>
 
-                                    {assistant.document_restricted ? (
+                                    {shown.document_restricted ? (
                                         <AiContent>
                                             <p>{t('sessions.assistant.document_restricted')}</p>
                                         </AiContent>
                                     ) : null}
 
-                                    {assistant.summary && !assistant.document_restricted ? (
+                                    {shown.summary && !shown.document_restricted ? (
                                         <ExpandableSection title={t('sessions.assistant.document_summary')} defaultOpen>
                                             <AiContent showBadge={false}>
-                                                <p>{assistant.summary.executive_summary}</p>
-                                                {assistant.summary.purpose ? (
-                                                    <p className="mt-3 text-ink-muted">{assistant.summary.purpose}</p>
+                                                <p>{shown.summary.executive_summary}</p>
+                                                {shown.summary.purpose ? (
+                                                    <p className="mt-3 text-ink-muted">{shown.summary.purpose}</p>
                                                 ) : null}
-                                                {assistant.summary.key_provisions &&
-                                                assistant.summary.key_provisions.length > 0 ? (
+                                                {shown.summary.key_provisions &&
+                                                shown.summary.key_provisions.length > 0 ? (
                                                     <ul className="mt-3 list-disc space-y-1 pl-5">
-                                                        {assistant.summary.key_provisions.map((item) => (
+                                                        {shown.summary.key_provisions.map((item) => (
                                                             <li key={item}>{item}</li>
                                                         ))}
                                                     </ul>
@@ -301,10 +402,10 @@ export function SessionAssistantPanel({
                                         </ExpandableSection>
                                     ) : null}
 
-                                    {assistant.related_legislation.length > 0 ? (
+                                    {shown.related_legislation.length > 0 ? (
                                         <ExpandableSection title={t('sessions.assistant.related_legislation')}>
                                             <ul className="space-y-3">
-                                                {assistant.related_legislation.map((item) => (
+                                                {shown.related_legislation.map((item) => (
                                                     <li key={item.document_id}>
                                                         <ListCard>
                                                             <Link
@@ -323,10 +424,10 @@ export function SessionAssistantPanel({
                                         </ExpandableSection>
                                     ) : null}
 
-                                    {assistant.previous_similar.length > 0 ? (
+                                    {shown.previous_similar.length > 0 ? (
                                         <ExpandableSection title={t('sessions.assistant.previous_similar')}>
                                             <ul className="space-y-3">
-                                                {assistant.previous_similar.map((hit) => (
+                                                {shown.previous_similar.map((hit) => (
                                                     <li key={hit.embedding_id}>
                                                         <ListCard>
                                                             <Link
@@ -343,10 +444,10 @@ export function SessionAssistantPanel({
                                         </ExpandableSection>
                                     ) : null}
 
-                                    {assistant.document_history.length > 0 && !assistant.document_restricted ? (
+                                    {shown.document_history.length > 0 && !shown.document_restricted ? (
                                         <ExpandableSection title={t('sessions.assistant.document_history')}>
                                             <ul className="space-y-2 text-sm">
-                                                {assistant.document_history.map((version) => (
+                                                {shown.document_history.map((version) => (
                                                     <li key={version.id}>
                                                         <ListCard>
                                                             <p className="font-medium text-ink">
@@ -386,6 +487,11 @@ export function SessionAssistantPanel({
                                                     placeholder={t('sessions.assistant.search_placeholder')}
                                                     className="h-12 min-w-0 flex-1 text-base"
                                                 />
+                                                {canClearSearch ? (
+                                                    <Button type="button" variant="secondary" size="floor" onClick={clearSearch}>
+                                                        {t('sessions.assistant.search_clear')}
+                                                    </Button>
+                                                ) : null}
                                                 <Button
                                                     type="submit"
                                                     variant="primary"

@@ -29,10 +29,6 @@ class MeasureSubmissionValidator
             $missing['reference_number'] = 'A measure number is required.';
         }
 
-        if ($document->enacting_clause === null || trim((string) $document->enacting_clause) === '') {
-            $missing['enacting_clause'] = 'An enacting or ordaining clause is required.';
-        }
-
         if ($this->requiresExplanatoryNote($document->document_type)
             && ($document->explanatory_note === null || trim((string) $document->explanatory_note) === '')) {
             $missing['explanatory_note'] = 'An explanatory note is required for ordinances.';

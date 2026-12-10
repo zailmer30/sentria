@@ -444,9 +444,20 @@ export type FloorControlModel = {
     advance: FloorControl;
     retreat: FloorControl;
     adjournEnabled: boolean;
+    /** Live sitting whose agenda still has unfinished business. */
+    adjournBlockedByAgenda: boolean;
     showOpenVoting: boolean;
     showCloseVoting: boolean;
 };
+
+/** Postponement disposes of an item for this sitting. Adjournment is closed by the adjourn action. */
+const FINISHED_AGENDA_STATUSES = ['completed', 'postponed'];
+
+export function agendaAllowsAdjourn(items: { status: string; category?: string | null }[]): boolean {
+    return items
+        .filter((item) => item.category !== 'adjournment')
+        .every((item) => FINISHED_AGENDA_STATUSES.includes(item.status));
+}
 
 /**
  * Which floor actions are available right now. Extracted so the clerk's desk
@@ -459,6 +470,7 @@ export function floorControlModel({
     currentItemId,
     previousItemId = null,
     nextItem = null,
+    agendaItems = [],
     can,
     voting,
     t,
@@ -468,13 +480,16 @@ export function floorControlModel({
     currentItemId: string | null;
     previousItemId?: string | null;
     nextItem?: { category?: string | null } | null;
+    agendaItems?: { status: string; category?: string | null }[];
     can: Record<string, boolean>;
     voting: VotingState;
     t: (key: string) => string;
     advanceBlockedReason?: string | null;
 }): FloorControlModel {
+    const sittingLive = sessionStatus === 'in-session' || sessionStatus === 'suspended';
+    const agendaComplete = agendaAllowsAdjourn(agendaItems);
     const agendaLive =
-        Boolean(can.manage_agenda) && (sessionStatus === 'in-session' || sessionStatus === 'suspended') && !voting.open;
+        Boolean(can.manage_agenda) && sittingLive && !voting.open;
     const beginHeadingVotes = Boolean(can.begin_heading_votes) && agendaLive;
     const openingCallToOrder =
         !beginHeadingVotes && currentItemId === null && nextItem?.category === 'call-to-order';
@@ -528,7 +543,8 @@ export function floorControlModel({
             icon: SkipForward,
             enabled: agendaLive && (beginHeadingVotes || !advanceBlockedReason),
         },
-        adjournEnabled: Boolean(can.adjourn) && (sessionStatus === 'in-session' || sessionStatus === 'suspended'),
+        adjournEnabled: Boolean(can.adjourn) && sittingLive && agendaComplete,
+        adjournBlockedByAgenda: Boolean(can.adjourn) && sittingLive && !agendaComplete,
         showOpenVoting: Boolean(can.open_voting && currentItemId && !voting.open),
         showCloseVoting: Boolean(can.close_voting && currentItemId && voting.open),
     };
