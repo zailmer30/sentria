@@ -79,6 +79,7 @@ export function useSessionEcho(
                         'document_link',
                         'private_notes',
                         'advance_blocked_reason',
+                        ...(only.includes('assistant') ? (['assistant'] as const) : []),
                         ...(only.includes('can') ? (['can'] as const) : []),
                         ...(only.includes('hall_display') ? (['hall_display'] as const) : []),
                     ],

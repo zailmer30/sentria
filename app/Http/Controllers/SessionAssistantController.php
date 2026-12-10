@@ -17,9 +17,11 @@ class SessionAssistantController extends Controller
     public function show(Request $request, LegislativeSession $session): JsonResponse
     {
         $user = $this->requireUser($request);
+        $agendaItemId = $request->string('agenda_item')->trim()->toString();
+        $focus = $agendaItemId === '' ? null : $this->agendaItemForSession($session, $agendaItemId);
 
         try {
-            $context = $this->assistant->context($user, $session);
+            $context = $this->assistant->context($user, $session, $focus);
         } catch (AuthorizationException) {
             abort(403);
         } catch (InvalidArgumentException $exception) {

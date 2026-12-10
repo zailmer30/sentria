@@ -12,7 +12,8 @@ import { memo } from 'react';
  *
  * It carries its own title strip because a projected page usually opens
  * mid-document, and the gallery needs to know what they are looking at without
- * waiting for someone to scroll back to the cover.
+ * waiting for someone to scroll back to the cover. The strip is the only
+ * chrome: the agenda plate stays off this stage so the page can fill the board.
  *
  * Memoised: the board around it re-renders every second to keep the sitting
  * clock moving, and rebuilding a PDF surface at that rate would be ruinous.
@@ -32,7 +33,7 @@ export const ChamberDocument = memo(function ChamberDocument({ item, className, 
 
     return (
         <section className={cn('flex min-h-0 min-w-0 flex-col bg-canvas-sunk', className)}>
-            <header className="flex shrink-0 items-center gap-3 border-b border-line bg-surface px-4 py-2.5 md:px-5">
+            <header className="flex shrink-0 items-center gap-3 border-b border-line bg-surface py-2.5 pr-28 pl-4 md:pr-32 md:pl-5">
                 <FileText aria-hidden="true" strokeWidth={1.75} className="size-4 shrink-0 text-ink-subtle" />
                 <div className="min-w-0 flex-1">
                     <p className="label-eyebrow">{t('sessions.hall.on_screen')}</p>

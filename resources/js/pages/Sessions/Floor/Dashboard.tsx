@@ -256,12 +256,14 @@ export default function DashboardFloor({
                 iconOnly
                 pressed={hallSpeechEnabled}
                 disabled={!hallSpeechAvailable}
+                surface={stage === 'document' ? 'canvas' : 'plate'}
             />
             <PlateButton
                 onClick={presenting ? leave : enter}
                 icon={presenting ? Minimize2 : Maximize2}
                 label={t(presenting ? 'sessions.hall.exit_present' : 'sessions.hall.present')}
                 iconOnly
+                surface={stage === 'document' ? 'canvas' : 'plate'}
             />
         </div>
     );
@@ -302,6 +304,18 @@ export default function DashboardFloor({
                             />
                         ) : convening ? (
                             <ConveningCard hero={conveningHero(session, t)} organization={organization} controls={controls} />
+                        ) : stage === 'document' ? (
+                            <div className="relative flex min-h-[24rem] min-w-0 flex-1 flex-col lg:min-h-0">
+                                <ChamberDocument item={packItem} view={documentView} className="min-h-0 flex-1" />
+                                <div
+                                    className={cn(
+                                        'absolute top-2 right-4 z-10 md:right-5',
+                                        idle && 'pointer-events-none',
+                                    )}
+                                >
+                                    {controls}
+                                </div>
+                            </div>
                         ) : (
                             <>
                                 <HallPlate
@@ -316,14 +330,6 @@ export default function DashboardFloor({
                                     controls={controls}
                                     t={t}
                                 />
-
-                                {stage === 'document' ? (
-                                    <ChamberDocument
-                                        item={packItem}
-                                        view={documentView}
-                                        className="min-h-[24rem] flex-1 lg:min-h-0"
-                                    />
-                                ) : null}
 
                                 {stage === 'report' ? (
                                     <ChamberReport item={packItem} className="min-h-[24rem] flex-1 lg:min-h-0" />
@@ -434,9 +440,9 @@ function HallIdentity({
 /**
  * The item on the floor, on the chamber's navy plate. The organisation lockup
  * stays pinned to the top; the item occupies the middle of whatever height
- * the plate has left. It shrinks to a band when a document or tally takes
- * over — but it never leaves, because a room that loses track of which item
- * is being debated has lost the sitting.
+ * the plate has left. A projected document replaces this plate so the page
+ * can use the whole board. A report or tally keeps a band of it, because the
+ * room still needs the item those belong to.
  */
 function HallPlate({
     item,
@@ -749,6 +755,7 @@ function PlateButton({
     iconOnly = false,
     pressed,
     disabled = false,
+    surface = 'plate',
 }: {
     onClick: () => void;
     icon: LucideIcon;
@@ -756,7 +763,11 @@ function PlateButton({
     iconOnly?: boolean;
     pressed?: boolean;
     disabled?: boolean;
+    /** `canvas` sits on the document strip, where the navy plate tones would disappear. */
+    surface?: 'plate' | 'canvas';
 }) {
+    const onCanvas = surface === 'canvas';
+
     return (
         <button
             type="button"
@@ -766,10 +777,16 @@ function PlateButton({
             aria-label={iconOnly ? label : undefined}
             title={label}
             className={cn(
-                'inline-flex min-h-9 items-center gap-1.5 rounded-full border border-floor-line bg-floor-sunk px-3 text-xs font-semibold text-floor-ink-muted transition-colors hover:text-floor-ink',
+                'inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus)]',
-                pressed && 'border-floor-ink text-floor-ink',
-                disabled && 'cursor-not-allowed opacity-40 hover:text-floor-ink-muted',
+                onCanvas
+                    ? 'border-line bg-canvas text-ink-muted hover:text-ink'
+                    : 'border-floor-line bg-floor-sunk text-floor-ink-muted hover:text-floor-ink',
+                pressed && (onCanvas ? 'border-ink text-ink' : 'border-floor-ink text-floor-ink'),
+                disabled &&
+                    (onCanvas
+                        ? 'cursor-not-allowed opacity-40 hover:text-ink-muted'
+                        : 'cursor-not-allowed opacity-40 hover:text-floor-ink-muted'),
             )}
         >
             <Icon aria-hidden="true" strokeWidth={2} className="size-4 shrink-0" />

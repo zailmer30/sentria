@@ -49,7 +49,6 @@ type DraftPayload = {
     confidentiality: string;
     abstract: string;
     external_author: string;
-    enacting_clause: string;
     explanatory_note: string;
     committee_id: string;
     reference_number: string;
@@ -82,7 +81,6 @@ export function SubmitDocumentDialog({
         confidentiality: defaultConfidentiality,
         abstract: '',
         external_author: '',
-        enacting_clause: '',
         explanatory_note: '',
         committee_id: '',
         reference_number: documentTypes[0]?.next_reference ?? '',
@@ -97,7 +95,6 @@ export function SubmitDocumentDialog({
         hint: form.data.file ? fileHint : undefined,
         error: form.errors.file,
     })['aria-describedby'];
-    const isMeasure = isLegislativeMeasure(form.data.document_type);
     const isOrdinance = isOrdinanceMeasure(form.data.document_type);
     const selectedType = documentTypes.find((type) => type.value === form.data.document_type);
     const selectedConfidentiality = confidentialityLevels.find((level) => level.value === form.data.confidentiality);
@@ -121,7 +118,6 @@ export function SubmitDocumentDialog({
                 confidentialityLevels.find((level) => level.value === draft?.confidentiality)?.value ?? defaultConfidentiality,
             abstract: draft?.abstract ?? '',
             external_author: draft?.external_author ?? '',
-            enacting_clause: draft?.enacting_clause ?? '',
             explanatory_note: draft?.explanatory_note ?? '',
             committee_id: committees.some((committee) => committee.id === draft?.committee_id) ? (draft?.committee_id ?? '') : '',
             reference_number: restoredType?.next_reference ?? documentTypes[0]?.next_reference ?? '',
@@ -184,7 +180,6 @@ export function SubmitDocumentDialog({
             confidentiality: form.data.confidentiality,
             abstract: form.data.abstract,
             external_author: form.data.external_author,
-            enacting_clause: form.data.enacting_clause,
             explanatory_note: form.data.explanatory_note,
             committee_id: form.data.committee_id,
             reference_number: form.data.reference_number,
@@ -267,11 +262,6 @@ export function SubmitDocumentDialog({
 
             if (!form.data.external_author.trim()) {
                 form.setError('external_author', t('documents.author_required'));
-                ok = false;
-            }
-
-            if (isMeasure && !form.data.enacting_clause.trim()) {
-                form.setError('enacting_clause', t('documents.enacting_clause_required'));
                 ok = false;
             }
 
@@ -430,7 +420,6 @@ export function SubmitDocumentDialog({
                     {step === 1 ? (
                         <DetailsStep
                             form={form}
-                            isMeasure={isMeasure}
                             isOrdinance={isOrdinance}
                             selectedType={selectedType}
                             committees={committees}
@@ -462,9 +451,7 @@ export function SubmitDocumentDialog({
                             committee={selectedCommittee?.name ?? null}
                             abstract={form.data.abstract}
                             author={form.data.external_author}
-                            enactingClause={form.data.enacting_clause}
                             explanatoryNote={form.data.explanatory_note}
-                            isMeasure={isMeasure}
                             isOrdinance={isOrdinance}
                             file={form.data.file}
                         />
@@ -637,7 +624,6 @@ function TypeStep({
 
 function DetailsStep({
     form,
-    isMeasure,
     isOrdinance,
     selectedType,
     committees,
@@ -649,7 +635,6 @@ function DetailsStep({
             confidentiality: string;
             abstract: string;
             external_author: string;
-            enacting_clause: string;
             explanatory_note: string;
             committee_id: string;
             reference_number: string;
@@ -657,7 +642,6 @@ function DetailsStep({
             file: File | null;
         }>
     >;
-    isMeasure: boolean;
     isOrdinance: boolean;
     selectedType?: DocumentTypeOption;
     committees: CommitteeOption[];
@@ -725,49 +709,39 @@ function DetailsStep({
                 />
             </Field>
 
-            {isMeasure ? (
-                <>
-                    <Field
-                        id="enacting_clause"
-                        label={t('documents.enacting_clause')}
-                        hint={t('documents.enacting_clause_hint')}
-                        error={form.errors.enacting_clause}
+            <Field id="abstract" label={t('documents.abstract')} hint={t('documents.abstract_hint')} error={form.errors.abstract}>
+                <Textarea
+                    {...fieldAria('abstract', {
+                        hint: t('documents.abstract_hint'),
+                        error: form.errors.abstract,
+                    })}
+                    value={form.data.abstract}
+                    onChange={(event) => form.setData('abstract', event.target.value)}
+                    rows={4}
+                    placeholder={t('documents.abstract_placeholder')}
+                />
+            </Field>
+
+            {isOrdinance ? (
+                <Field
+                    id="explanatory_note"
+                    label={t('documents.explanatory_note')}
+                    hint={t('documents.explanatory_note_hint')}
+                    error={form.errors.explanatory_note}
+                    required
+                >
+                    <Textarea
+                        {...fieldAria('explanatory_note', {
+                            hint: t('documents.explanatory_note_hint'),
+                            error: form.errors.explanatory_note,
+                        })}
+                        value={form.data.explanatory_note}
+                        onChange={(event) => form.setData('explanatory_note', event.target.value)}
+                        rows={4}
                         required
-                    >
-                        <Textarea
-                            {...fieldAria('enacting_clause', {
-                                hint: t('documents.enacting_clause_hint'),
-                                error: form.errors.enacting_clause,
-                            })}
-                            value={form.data.enacting_clause}
-                            onChange={(event) => form.setData('enacting_clause', event.target.value)}
-                            rows={3}
-                            required
-                            placeholder={t('documents.enacting_clause_placeholder')}
-                        />
-                    </Field>
-                    {isOrdinance ? (
-                        <Field
-                            id="explanatory_note"
-                            label={t('documents.explanatory_note')}
-                            hint={t('documents.explanatory_note_hint')}
-                            error={form.errors.explanatory_note}
-                            required
-                        >
-                            <Textarea
-                                {...fieldAria('explanatory_note', {
-                                    hint: t('documents.explanatory_note_hint'),
-                                    error: form.errors.explanatory_note,
-                                })}
-                                value={form.data.explanatory_note}
-                                onChange={(event) => form.setData('explanatory_note', event.target.value)}
-                                rows={4}
-                                required
-                                placeholder={t('documents.explanatory_note_placeholder')}
-                            />
-                        </Field>
-                    ) : null}
-                </>
+                        placeholder={t('documents.explanatory_note_placeholder')}
+                    />
+                </Field>
             ) : null}
 
             <Field
@@ -785,19 +759,6 @@ function DetailsStep({
                         value: committee.id,
                         label: committee.name,
                     }))}
-                />
-            </Field>
-
-            <Field id="abstract" label={t('documents.abstract')} hint={t('documents.abstract_hint')} error={form.errors.abstract}>
-                <Textarea
-                    {...fieldAria('abstract', {
-                        hint: t('documents.abstract_hint'),
-                        error: form.errors.abstract,
-                    })}
-                    value={form.data.abstract}
-                    onChange={(event) => form.setData('abstract', event.target.value)}
-                    rows={4}
-                    placeholder={t('documents.abstract_placeholder')}
                 />
             </Field>
         </div>
@@ -857,9 +818,7 @@ function ReviewStep({
     committee,
     abstract,
     author,
-    enactingClause,
     explanatoryNote,
-    isMeasure,
     isOrdinance,
     file,
 }: {
@@ -870,9 +829,7 @@ function ReviewStep({
     committee: string | null;
     abstract: string;
     author: string;
-    enactingClause: string;
     explanatoryNote: string;
-    isMeasure: boolean;
     isOrdinance: boolean;
     file: File | null;
 }) {
@@ -891,13 +848,6 @@ function ReviewStep({
                 </Definition>
                 <Definition label={t('documents.committee')}>{committee ?? t('documents.no_committee')}</Definition>
                 <Definition label={t('documents.abstract')}>{abstract || t('documents.not_provided')}</Definition>
-                {isMeasure ? (
-                    <>
-                        <Definition label={t('documents.enacting_clause')}>
-                            {enactingClause || t('documents.not_provided')}
-                        </Definition>
-                    </>
-                ) : null}
                 {isOrdinance ? (
                     <Definition label={t('documents.explanatory_note')}>
                         {explanatoryNote || t('documents.not_provided')}
@@ -918,7 +868,6 @@ function firstStepWithError(errors: Record<string, string>): Step {
         errors.title ||
         errors.external_author ||
         errors.reference_number ||
-        errors.enacting_clause ||
         errors.explanatory_note ||
         errors.committee_id ||
         errors.abstract
@@ -983,10 +932,6 @@ function formatMaxSize(kb: number): string {
     }
 
     return `${kb} KB`;
-}
-
-function isLegislativeMeasure(type: string): boolean {
-    return ['proposed-ordinance', 'proposed-resolution', 'ordinance', 'resolution'].includes(type);
 }
 
 function isOrdinanceMeasure(type: string): boolean {

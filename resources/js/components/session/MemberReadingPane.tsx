@@ -129,6 +129,7 @@ export function MemberReadingPane({
     const readingAhead = Boolean(item && currentItemId && item.id !== currentItemId && !followingFloor);
     const author = withHonorific(document?.author);
     const body = item?.description?.trim() || document?.abstract?.trim() || '';
+    const documentOpen = fullTextOpen && canPreview;
 
     const meta = [
         document?.reference_number,
@@ -166,24 +167,55 @@ export function MemberReadingPane({
             ) : null}
 
             <Panel as="article" raised className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                <div className="relative shrink-0 overflow-hidden bg-floor-plate px-5 py-5 text-floor-ink">
-                    <div className="flex items-start justify-between gap-3">
+                <div
+                    className={cn(
+                        'relative shrink-0 overflow-hidden bg-floor-plate text-floor-ink',
+                        documentOpen ? 'px-4 py-2' : 'px-5 py-5',
+                    )}
+                >
+                    <div className={cn('flex justify-between gap-3', documentOpen ? 'items-center' : 'items-start')}>
                         <div className="min-w-0">
                             <p className="text-eyebrow text-floor-ink-muted">{stage}</p>
                             {item ? (
-                                <h2 className="mt-2 flex flex-wrap items-baseline gap-x-2 text-xl font-semibold tracking-[-0.02em] text-floor-ink md:text-2xl">
+                                <h2
+                                    className={cn(
+                                        'font-semibold tracking-[-0.02em] text-floor-ink',
+                                        documentOpen
+                                            ? 'mt-0.5 line-clamp-1 text-sm leading-5 md:text-base'
+                                            : 'mt-2 flex flex-wrap items-baseline gap-x-2 text-xl md:text-2xl',
+                                    )}
+                                >
                                     {item.item_number ? (
-                                        <span className="font-mono font-bold tracking-[-0.04em]">{item.item_number}</span>
+                                        <span
+                                            className={cn(
+                                                'font-mono font-bold tracking-[-0.04em]',
+                                                documentOpen && 'mr-2',
+                                            )}
+                                        >
+                                            {item.item_number}
+                                        </span>
                                     ) : null}
-                                    <span>{item.title}</span>
+                                    {item.title}
                                 </h2>
                             ) : (
-                                <h2 className="mt-2 text-xl font-semibold text-floor-ink">
+                                <h2
+                                    className={cn(
+                                        'font-semibold text-floor-ink',
+                                        documentOpen ? 'mt-0.5 text-base' : 'mt-2 text-xl',
+                                    )}
+                                >
                                     {t('sessions.no_current_item')}
                                 </h2>
                             )}
                             {meta.length > 0 ? (
-                                <p className="mt-2 truncate text-sm text-floor-ink-muted">{meta.join(' · ')}</p>
+                                <p
+                                    className={cn(
+                                        'truncate text-floor-ink-muted',
+                                        documentOpen ? 'mt-0.5 text-xs' : 'mt-2 text-sm',
+                                    )}
+                                >
+                                    {meta.join(' · ')}
+                                </p>
                             ) : null}
                         </div>
                         <div className="flex shrink-0 items-center gap-2">

@@ -228,6 +228,7 @@ export default function SecretariatFloor({
                                 nextItem={next_item}
                                 previousItem={previous_item}
                                 currentPackItem={currentPackItem}
+                                agendaItems={reading_pack}
                                 can={can}
                                 voting={voting}
                                 hallDisplay={hall_display}

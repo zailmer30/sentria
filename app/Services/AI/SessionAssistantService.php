@@ -45,7 +45,7 @@ class SessionAssistantService
         private readonly DocumentTextStore $textStore,
     ) {}
 
-    public function context(User $user, LegislativeSession $session): SessionAssistantContext
+    public function context(User $user, LegislativeSession $session, ?AgendaItem $focus = null): SessionAssistantContext
     {
         $this->assertAvailable($user, $session);
 
@@ -54,7 +54,7 @@ class SessionAssistantService
             'agendaItems.document.currentVersion',
         ]);
 
-        $current = $this->resolveCurrentAgendaItem($session);
+        $current = $this->resolveFocusedAgendaItem($session, $focus);
 
         if ($current === null) {
             return new SessionAssistantContext(
@@ -214,6 +214,19 @@ class SessionAssistantService
         }
 
         return $this->agenda->nextPendingItem($session);
+    }
+
+    /**
+     * The member floor can be reading ahead of, or back over, the item on the
+     * floor. Context follows that item when it belongs to this sitting.
+     */
+    private function resolveFocusedAgendaItem(LegislativeSession $session, ?AgendaItem $focus): ?AgendaItem
+    {
+        if ($focus instanceof AgendaItem && (string) $focus->session_id === (string) $session->getKey()) {
+            return $focus;
+        }
+
+        return $this->resolveCurrentAgendaItem($session);
     }
 
     /**
