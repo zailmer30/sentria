@@ -18,6 +18,7 @@ This index lists the complete documentation and manual pack delivered with slice
 | Document | Path |
 | --- | --- |
 | Deployment guide | [deployment.md](deployment.md) |
+| Deployment without containers | [deployment-native.md](deployment-native.md) |
 | Backup & restore | [backup-restore.md](backup-restore.md) |
 | Disaster recovery | [disaster-recovery.md](disaster-recovery.md) |
 | API overview | [api.md](api.md) |

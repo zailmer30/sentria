@@ -6,7 +6,11 @@ See [docs/FINAL-DELIVERABLES.md](docs/FINAL-DELIVERABLES.md), [docs/architecture
 
 ## Stack
 
-Laravel 13 · PHP 8.4 · Inertia v2 · React 19 · TypeScript · Vite · Tailwind CSS v4 · PostgreSQL 17 + pgvector · Redis · Fortify · Spatie Permission / Model States
+Laravel 13 · PHP 8.4.28+ · Inertia v2 · React 19 · TypeScript · Vite · Tailwind CSS v4 · PostgreSQL 17 + pgvector · Redis · Fortify · Spatie Permission / Model States
+
+## Deployment
+
+Production install (Nginx, PHP-FPM, Horizon, Reverb, Inertia SSR, PostgreSQL 17, Redis) is in [docs/deployment.md](docs/deployment.md). The same install with every service from apt, and no container runtime, is in [docs/deployment-native.md](docs/deployment-native.md). Backup and restore drills are in [docs/backup-restore.md](docs/backup-restore.md).
 
 ## Local setup
 
