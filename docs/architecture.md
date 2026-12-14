@@ -12,7 +12,7 @@ Production-quality AI-assisted Paperless Legislative Session / LMIS for a single
 
 | Layer | Choice |
 | --- | --- |
-| Backend | Laravel 13 / PHP 8.4 |
+| Backend | Laravel 13 / PHP 8.4.28 or a later stable 8.4 patch |
 | Frontend | React 19 + TypeScript (strict) via Inertia.js v2, SSR |
 | Build | Vite |
 | Styling | Tailwind CSS v4 + shadcn/ui |
