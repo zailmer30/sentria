@@ -46,7 +46,7 @@ type SegmentCorrection = {
 
 type SegmentEdit = {
     id: string;
-    field: 'text' | 'speaker' | string;
+    field: 'text' | 'speaker' | 'agenda_item' | string;
     old_value: string | null;
     new_value: string | null;
     user_name: string | null;
@@ -92,7 +92,8 @@ type Props = {
     };
     transcript: TranscriptData | null;
     agenda_items: AgendaItemOption[];
-    roster?: { id: string; display_name: string | null }[];
+    roster?: { id: string; display_name: string | null; role?: string | null }[];
+    guests?: { id: string; name: string; organization: string | null }[];
     can: {
         manage: boolean;
         transcribe: boolean;
@@ -236,6 +237,7 @@ export default function SessionTranscript({
     transcript,
     agenda_items,
     roster = [],
+    guests = [],
     can,
     highlight_seconds,
 }: Props) {
@@ -259,6 +261,8 @@ export default function SessionTranscript({
     const [editingIndex, setEditingIndex] = useState<number | null>(null);
     const [editText, setEditText] = useState('');
     const [editSpeaker, setEditSpeaker] = useState('');
+    const [customSpeakerName, setCustomSpeakerName] = useState('');
+    const [editAgendaId, setEditAgendaId] = useState('');
     const [saving, setSaving] = useState(false);
     const [expanded, setExpanded] = useState(false);
     const [textSize, setTextSize] = useState(0);
@@ -428,13 +432,28 @@ export default function SessionTranscript({
     function openEditor(segment: TranscriptSegment) {
         setEditingIndex(segment.index);
         setEditText(segment.text);
-        setEditSpeaker(
-            !isSegmentAttributed(segment)
-                ? ''
-                : segment.speaker_id
-                  ? segment.speaker_id
-                  : '__gallery__',
-        );
+        setEditAgendaId(segment.agenda_item_id ?? '');
+
+        if (!isSegmentAttributed(segment)) {
+            setEditSpeaker('__unassigned__');
+            setCustomSpeakerName('');
+        } else if (segment.speaker_id) {
+            setEditSpeaker(`member:${segment.speaker_id}`);
+            setCustomSpeakerName('');
+        } else if (segment.speaker_guest_id) {
+            setEditSpeaker(`guest:${segment.speaker_guest_id}`);
+            setCustomSpeakerName('');
+        } else if (segment.speaker && segment.speaker === t('transcripts.gallery')) {
+            setEditSpeaker('__gallery__');
+            setCustomSpeakerName('');
+        } else if (segment.speaker?.trim()) {
+            setEditSpeaker('__custom__');
+            setCustomSpeakerName(segment.speaker.trim());
+        } else {
+            setEditSpeaker('__unassigned__');
+            setCustomSpeakerName('');
+        }
+
         setEditMode(true);
         setEditHistory([]);
 
@@ -465,14 +484,21 @@ export default function SessionTranscript({
 
         setSaving(true);
 
-        const body: { text: string; speaker_id?: string; gallery?: boolean } = {
+        const body: Record<string, string | boolean | null> = {
             text: editText,
+            agenda_item_id: editAgendaId || null,
         };
 
         if (editSpeaker === '__gallery__') {
             body.gallery = true;
-        } else if (editSpeaker) {
-            body.speaker_id = editSpeaker;
+        } else if (editSpeaker === '__unassigned__') {
+            body.unassign_speaker = true;
+        } else if (editSpeaker === '__custom__' && customSpeakerName.trim()) {
+            body.speaker_name = customSpeakerName.trim();
+        } else if (editSpeaker.startsWith('member:')) {
+            body.speaker_id = editSpeaker.slice('member:'.length);
+        } else if (editSpeaker.startsWith('guest:')) {
+            body.speaker_guest_id = editSpeaker.slice('guest:'.length);
         }
 
         try {
@@ -1127,23 +1153,66 @@ export default function SessionTranscript({
                         </div>
                     ) : null}
                     {can.correct ? (
-                        <label className="mt-4 block text-sm">
-                            <span className="mb-1.5 block text-xs text-ink-subtle">{t('transcripts.assign_speaker')}</span>
-                            <SimpleSelect
-                                value={editSpeaker}
-                                onValueChange={setEditSpeaker}
-                                noneLabel={t('transcripts.pick_speaker')}
-                                items={[
-                                    { value: '__gallery__', label: t('transcripts.gallery') },
-                                    ...roster
-                                        .filter((row) => row.id)
-                                        .map((row) => ({
-                                            value: row.id,
-                                            label: row.display_name ?? row.id,
-                                        })),
-                                ]}
-                            />
-                        </label>
+                        <div className="mt-4 space-y-3">
+                            <div className="grid gap-3 sm:grid-cols-2">
+                                <label className="block text-sm">
+                                    <span className="mb-1.5 block text-xs text-ink-subtle">
+                                        {t('transcripts.assign_speaker')}
+                                    </span>
+                                    <SimpleSelect
+                                        value={editSpeaker}
+                                        onValueChange={setEditSpeaker}
+                                        noneLabel={t('transcripts.pick_speaker')}
+                                        items={[
+                                            { value: '__unassigned__', label: t('transcripts.unattributed') },
+                                            { value: '__gallery__', label: t('transcripts.gallery') },
+                                            { value: '__custom__', label: t('transcripts.custom_speaker_option') },
+                                            ...roster
+                                                .filter((row) => row.id)
+                                                .map((row) => ({
+                                                    value: `member:${row.id}`,
+                                                    label:
+                                                        row.role === 'presiding_officer'
+                                                            ? `${row.display_name ?? row.id} (${t('transcripts.role_presiding_officer')})`
+                                                            : row.role === 'secretary'
+                                                              ? `${row.display_name ?? row.id} (${t('transcripts.role_secretary')})`
+                                                              : (row.display_name ?? row.id),
+                                                })),
+                                            ...guests.map((guest) => ({
+                                                value: `guest:${guest.id}`,
+                                                label: `${t('transcripts.guest_prefix')}: ${guest.name}${guest.organization ? ` (${guest.organization})` : ''}`,
+                                            })),
+                                        ]}
+                                    />
+                                </label>
+                                <label className="block text-sm">
+                                    <span className="mb-1.5 block text-xs text-ink-subtle">
+                                        {t('transcripts.agenda_item')}
+                                    </span>
+                                    <SimpleSelect
+                                        value={editAgendaId}
+                                        onValueChange={setEditAgendaId}
+                                        noneLabel={t('transcripts.no_agenda')}
+                                        items={agenda_items.map((item) => ({
+                                            value: item.id,
+                                            label: item.item_number ? `${item.item_number}. ${item.title}` : item.title,
+                                        }))}
+                                    />
+                                </label>
+                            </div>
+                            {editSpeaker === '__custom__' ? (
+                                <label className="block text-sm">
+                                    <span className="mb-1.5 block text-xs text-ink-subtle">
+                                        {t('transcripts.custom_speaker_label')}
+                                    </span>
+                                    <Input
+                                        value={customSpeakerName}
+                                        onChange={(event) => setCustomSpeakerName(event.target.value)}
+                                        placeholder={t('transcripts.custom_speaker_placeholder')}
+                                    />
+                                </label>
+                            ) : null}
+                        </div>
                     ) : null}
                     <label className="mt-4 block">
                         <span className="mb-1.5 block text-xs text-ink-subtle">{t('transcripts.current_text')}</span>
@@ -1160,7 +1229,7 @@ export default function SessionTranscript({
                                 {editHistory.map((edit) => (
                                     <li key={edit.id} className="border-l-2 border-line pl-3 text-xs text-ink-muted">
                                         <p className="font-medium text-ink">
-                                            {t(`transcripts.edit_field_${edit.field === 'speaker' ? 'speaker' : 'text'}`)}
+                                            {t(`transcripts.edit_field_${edit.field}`)}
                                             {edit.user_name ? ` · ${edit.user_name}` : ''}
                                         </p>
                                         <p className="font-mono text-2xs text-ink-faint">

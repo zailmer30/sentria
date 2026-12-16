@@ -85,7 +85,8 @@ class RunOcrJob implements ShouldQueue
 
         if (str_starts_with($mime, 'text/')
             || $mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-            || $mime === 'application/msword') {
+            || $mime === 'application/msword'
+            || $mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
             $extracted = $textExtractor->extractWithMethod($absolutePath, $mime);
             $text = trim($extracted['text']);
             $method = $extracted['method'];

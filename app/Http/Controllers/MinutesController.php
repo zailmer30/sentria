@@ -6,11 +6,16 @@ use App\Contracts\AI\MinutesGenerationService;
 use App\Http\Requests\Minutes\ConfirmMinutesSuggestionRequest;
 use App\Http\Requests\Minutes\StoreMinutesRequest;
 use App\Http\Requests\Minutes\UpdateMinutesRequest;
+use App\Models\AgendaItem;
 use App\Models\LegislativeSession;
 use App\Models\Minutes;
+use App\Models\Transcript;
+use App\Models\User;
+use App\Services\AI\AgendaTranscriptSlicer;
 use App\Services\AI\LegislativeMinutesGenerator;
 use App\Services\Audit\AuditLogger;
 use App\Services\Minutes\MinutesPdf;
+use App\Services\Sessions\TranscriptService;
 use App\Services\Workflow\GuardedStateTransition;
 use App\States\Minutes\AiDraft;
 use App\States\Minutes\Approval;
@@ -21,8 +26,10 @@ use App\States\Minutes\Review;
 use App\States\Minutes\SecretariatReview;
 use App\States\Minutes\SessionCompleted;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Inertia\Inertia;
 use Inertia\Response;
 use InvalidArgumentException;
@@ -34,7 +41,10 @@ class MinutesController extends Controller
         private readonly AuditLogger $audit,
         private readonly GuardedStateTransition $transitions,
         private readonly MinutesGenerationService $generator,
+        private readonly LegislativeMinutesGenerator $agendaGenerator,
         private readonly MinutesPdf $pdfs,
+        private readonly TranscriptService $transcripts,
+        private readonly AgendaTranscriptSlicer $transcriptSlicer,
     ) {}
 
     public function index(Request $request): Response
@@ -64,14 +74,17 @@ class MinutesController extends Controller
         ]);
     }
 
-    public function show(Minutes $minute): Response
+    public function show(Request $request, Minutes $minute): Response
     {
         $this->authorize('view', $minute);
         $minute->load(['session', 'preparer', 'reviewer', 'approver']);
+        $user = $this->requireUser($request);
+        $workspace = $this->transcriptWorkspaceProps($minute, $user);
 
         return Inertia::render('Minutes/Show', [
             'minutes' => $this->detail($minute),
-            'can' => $this->abilities($minute),
+            'can' => $this->abilities($minute, $workspace['_transcript']),
+            ...$workspace['props'],
         ]);
     }
 
@@ -135,12 +148,17 @@ class MinutesController extends Controller
             ->with('success', 'minutes.created');
     }
 
-    public function edit(Minutes $minute): Response
+    public function edit(Request $request, Minutes $minute): Response
     {
         $this->authorize('update', $minute);
+        $minute->load(['session', 'preparer', 'reviewer', 'approver']);
+        $user = $this->requireUser($request);
+        $workspace = $this->transcriptWorkspaceProps($minute, $user);
 
         return Inertia::render('Minutes/Edit', [
             'minutes' => $this->detail($minute),
+            'can' => $this->abilities($minute, $workspace['_transcript']),
+            ...$workspace['props'],
         ]);
     }
 
@@ -338,6 +356,57 @@ class MinutesController extends Controller
         return back()->with('success', 'minutes.suggestion_confirmed');
     }
 
+    public function regenerateAgendaSummary(
+        Request $request,
+        Minutes $minute,
+        AgendaItem $agendaItem,
+    ): RedirectResponse|JsonResponse {
+        $this->authorize('update', $minute);
+        $minute->loadMissing('session');
+        $session = $minute->session;
+
+        abort_unless($session instanceof LegislativeSession && $agendaItem->session_id === $session->getKey(), 404);
+
+        try {
+            $result = $this->agendaGenerator->regenerateAgendaSummary(
+                $this->requireUser($request),
+                $minute,
+                $agendaItem,
+            );
+        } catch (InvalidArgumentException $exception) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $exception->getMessage()], 422);
+            }
+
+            return back()->with('error', $exception->getMessage());
+        }
+
+        $messageKey = match ($result['status']) {
+            'updated' => 'minutes.agenda_summary_updated',
+            'not_found' => 'minutes.agenda_section_not_found',
+            default => match ($result['reason']) {
+                'no_speech' => 'minutes.agenda_summary_no_speech',
+                'chat_unavailable' => 'minutes.agenda_summary_unavailable',
+                'chat_failed' => 'minutes.agenda_summary_failed',
+                default => 'minutes.agenda_summary_insufficient',
+            },
+        };
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'status' => $result['status'],
+                'reason' => $result['reason'],
+                'summary' => $result['summary'],
+                'message_key' => $messageKey,
+                'minutes' => $this->detail($result['minutes']),
+            ], $result['status'] === 'updated' ? 200 : 422);
+        }
+
+        return $result['status'] === 'updated'
+            ? back()->with('success', $messageKey)
+            : back()->with('error', $messageKey);
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -434,27 +503,113 @@ class MinutesController extends Controller
     }
 
     /**
+     * @return array{
+     *     _transcript: Transcript|null,
+     *     props: array{
+     *         transcript: array<string, mixed>|null,
+     *         agenda_items: list<array<string, mixed>>,
+     *         segment_agenda_map: array<int, string|null>,
+     *         agenda_edit_timestamps: array<string, string>,
+     *         speaker_options: array{
+     *             members: list<array{id: string, display_name: string, role: string|null}>,
+     *             guests: list<array{id: string, name: string, organization: string|null}>
+     *         }
+     *     }
+     * }
+     */
+    private function transcriptWorkspaceProps(Minutes $minute, ?User $user): array
+    {
+        $session = $minute->session;
+
+        if (! $session instanceof LegislativeSession) {
+            return [
+                '_transcript' => null,
+                'props' => [
+                    'transcript' => null,
+                    'agenda_items' => [],
+                    'segment_agenda_map' => [],
+                    'agenda_edit_timestamps' => [],
+                    'speaker_options' => ['members' => [], 'guests' => []],
+                ],
+            ];
+        }
+
+        $session->loadMissing([
+            'agendaItems',
+            'attendance.user',
+            'presidingOfficer',
+            'secretary',
+            'guests',
+        ]);
+
+        $transcript = $this->transcripts->preferredForMinutes($session);
+        $canViewTranscript = $transcript instanceof Transcript
+            ? ($user?->can('view', $transcript) ?? false)
+            : ($user?->can('viewTranscript', $session) ?? false);
+        $canCorrectTranscript = $transcript instanceof Transcript
+            && ($user?->can('correct', $transcript) ?? false);
+
+        return [
+            '_transcript' => $transcript,
+            'props' => [
+                'transcript' => $canViewTranscript && $transcript instanceof Transcript
+                    ? $this->transcripts->serializeForUi($transcript, $user)
+                    : null,
+                'agenda_items' => array_values($session->agendaItems->map(static fn (AgendaItem $item): array => [
+                    'id' => (string) $item->getKey(),
+                    'item_number' => $item->item_number,
+                    'title' => $item->title,
+                    'category' => $item->category,
+                    'status' => $item->status,
+                    'started_at' => $item->started_at instanceof Carbon ? $item->started_at->toIso8601String() : null,
+                    'completed_at' => $item->completed_at instanceof Carbon ? $item->completed_at->toIso8601String() : null,
+                ])->all()),
+                'segment_agenda_map' => $canViewTranscript && $transcript instanceof Transcript
+                    ? $this->transcriptSlicer->resolveSegmentAgendaMap($session, $transcript)
+                    : [],
+                'agenda_edit_timestamps' => $canViewTranscript && $transcript instanceof Transcript
+                    ? $this->transcriptSlicer->latestEditTimestampsByItem($session, $transcript)
+                    : [],
+                'speaker_options' => $canCorrectTranscript
+                    ? $this->transcripts->speakerOptionsForSession($session)
+                    : ['members' => [], 'guests' => []],
+            ],
+        ];
+    }
+
+    /**
      * @return array<string, bool>
      */
-    private function abilities(Minutes $minutes): array
+    private function abilities(Minutes $minutes, ?Transcript $transcript = null): array
     {
         $user = request()->user();
+        $session = $minutes->session;
         $mayGenerate = $user?->can('generateDraft', $minutes) ?? false;
         $locked = $mayGenerate
             && ! $minutes->allowsDraftGeneration()
             && ! ($minutes->status instanceof FinalMinutes)
             && ! ($minutes->status instanceof Archive);
 
+        $canViewTranscript = $transcript instanceof Transcript
+            ? ($user?->can('view', $transcript) ?? false)
+            : ($session instanceof LegislativeSession ? ($user?->can('viewTranscript', $session) ?? false) : false);
+        $canCorrectTranscript = $transcript instanceof Transcript
+            && ($user?->can('correct', $transcript) ?? false);
+        $canUpdate = $user?->can('update', $minutes) ?? false;
+
         return [
-            'update' => $user?->can('update', $minutes) ?? false,
+            'update' => $canUpdate,
             'generateDraft' => $mayGenerate && $minutes->allowsDraftGeneration(),
             'draftLocked' => $locked,
-            'acceptDraft' => ($user?->can('update', $minutes) ?? false) && $minutes->status instanceof AiDraft,
+            'acceptDraft' => $canUpdate && $minutes->status instanceof AiDraft,
             'review' => $user?->can('review', $minutes) ?? false,
             'approve' => $user?->can('approve', $minutes) ?? false,
             'finalize' => $user?->can('finalize', $minutes) ?? false,
             'archive' => $user?->can('archive', $minutes) ?? false,
             'download' => trim((string) $minutes->content) !== '',
+            'viewTranscript' => $canViewTranscript,
+            'correctTranscript' => $canCorrectTranscript,
+            'regenerateAgendaSummary' => $canUpdate && $transcript instanceof Transcript,
         ];
     }
 }

@@ -4,12 +4,14 @@ namespace App\Services\AI;
 
 use App\Contracts\AI\EmbeddingService;
 use App\Contracts\AI\LegislativeSearchService;
+use App\DTO\AI\SearchFilters;
 use App\DTO\AI\SearchHit;
 use App\DTO\AI\SearchResults;
 use App\Models\Document;
 use App\Models\DocumentEmbedding;
 use App\Models\User;
 use App\Services\Documents\DocumentAccessService;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Pgvector\Laravel\Distance;
 
 class VectorLegislativeSearchService implements LegislativeSearchService
@@ -19,8 +21,12 @@ class VectorLegislativeSearchService implements LegislativeSearchService
         private readonly DocumentAccessService $access,
     ) {}
 
-    public function search(User $user, string $query, int $limit = 8): SearchResults
-    {
+    public function search(
+        User $user,
+        string $query,
+        int $limit = 8,
+        ?SearchFilters $filters = null,
+    ): SearchResults {
         $query = trim($query);
 
         if ($query === '') {
@@ -42,8 +48,13 @@ class VectorLegislativeSearchService implements LegislativeSearchService
             ->tap(fn ($builder) => $this->access->scopeVisibleTo($builder, $user));
 
         $rows = DocumentEmbedding::query()
-            ->select('document_embeddings.*')
             ->whereIn('document_id', $visibleDocumentIds)
+            ->whereExists(function (QueryBuilder $sub): void {
+                $sub->selectRaw('1')
+                    ->from('document_versions')
+                    ->whereColumn('document_versions.id', 'document_embeddings.document_version_id')
+                    ->where('document_versions.is_current', true);
+            })
             ->nearestNeighbors('embedding', $vector, Distance::Cosine)
             ->limit($limit)
             ->get();
@@ -60,6 +71,8 @@ class VectorLegislativeSearchService implements LegislativeSearchService
                 pageNumber: $row->page_number,
                 sectionHeading: $row->section_heading,
                 sectionNumber: $row->section_number,
+                chunkIndex: $row->chunk_index,
+                contextHeader: $row->context_header,
             );
         })->all();
 

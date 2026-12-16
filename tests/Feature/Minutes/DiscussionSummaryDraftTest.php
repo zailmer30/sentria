@@ -5,6 +5,7 @@ use App\Enums\UserRole;
 use App\Enums\VoteChoice;
 use App\Models\AgendaItem;
 use App\Models\LegislativeSession;
+use App\Models\Minutes;
 use App\Models\Transcript;
 use App\Models\User;
 use App\Models\Vote;
@@ -500,4 +501,184 @@ it('omits discussion paragraphs when chat fails and still writes the draft', fun
         ->and((string) $minutes->content)->not->toContain(MinutesDiscussionSummarizer::PREFIX)
         ->and($minutes->ai_metadata['discussion_summaries_skipped'] ?? false)->toBeTrue()
         ->and($minutes->ai_metadata['discussion_summaries_reason'] ?? null)->toBe('chat_failed');
+});
+
+it('maps segments stamped with agenda_item_id even without timestamp windows', function (): void {
+    $secretariat = discussionDraftActor();
+    $session = LegislativeSession::factory()->adjourned()->create([
+        'secretary_id' => $secretariat->getKey(),
+        'actual_start_at' => Carbon::parse('2026-08-31 09:00:00', 'Asia/Manila'),
+        'adjourned_at' => Carbon::parse('2026-08-31 12:30:00', 'Asia/Manila'),
+    ]);
+
+    $item = AgendaItem::factory()->create([
+        'session_id' => $session->getKey(),
+        'position' => 5,
+        'item_number' => '5',
+        'title' => 'Public Market Ordinance',
+        'status' => 'completed',
+        'started_at' => null,
+        'completed_at' => null,
+    ]);
+
+    chamberTranscript($session, [
+        [
+            'index' => 1,
+            'start' => 120.0,
+            'end' => 135.0,
+            'text' => 'Vendors requested shaded stalls along the east wing.',
+            'speaker' => 'Corazon Manalo',
+            'attributed' => true,
+            'confidence' => 0.91,
+            'agenda_item_id' => $item->getKey(),
+        ],
+    ]);
+
+    bindDiscussionChat(new RecordingDiscussionChat('Corazon Manalo noted vendor requests for shaded stalls in the east wing.'));
+
+    $minutes = app(LegislativeMinutesGenerator::class)
+        ->draftFromSession($secretariat, $session->fresh(['agendaItems']));
+
+    expect((string) $minutes->content)
+        ->toContain('  - '.MinutesDiscussionSummarizer::PREFIX.' Corazon Manalo noted vendor requests for shaded stalls in the east wing.')
+        ->and($minutes->ai_metadata['discussion_summaries'][$item->getKey()]['summarized_at'] ?? null)->not->toBeNull();
+});
+
+it('includes secretariat-edited low-confidence segments in agenda summaries', function (): void {
+    [$secretariat, $session, $item] = discussionSitting();
+    $start = offsetFromSittingStart($session, '09:20:00');
+
+    chamberTranscript($session, [
+        [
+            'index' => 1,
+            'start' => $start,
+            'end' => $start + 10,
+            'text' => 'Unedited noisy line should stay excluded.',
+            'speaker' => 'Corazon Manalo',
+            'attributed' => true,
+            'confidence' => 0.15,
+        ],
+        [
+            'index' => 2,
+            'start' => $start + 15,
+            'end' => $start + 30,
+            'text' => 'Clarified coastal drainage setback requirement.',
+            'original_text' => 'Garbled audio text.',
+            'speaker' => 'Rafael Dizon',
+            'attributed' => true,
+            'confidence' => 0.2,
+            'edited_at' => now()->toIso8601String(),
+        ],
+    ]);
+
+    $chat = bindDiscussionChat(new RecordingDiscussionChat('Rafael Dizon clarified the coastal drainage setback requirement.'));
+
+    $content = (string) app(LegislativeMinutesGenerator::class)
+        ->draftFromSession($secretariat, $session->fresh(['agendaItems']))
+        ->content;
+
+    expect($content)->toContain(MinutesDiscussionSummarizer::PREFIX.' Rafael Dizon clarified the coastal drainage setback requirement.')
+        ->and($chat->userMessages[0] ?? '')->toContain('Clarified coastal drainage setback requirement.')
+        ->and($chat->userMessages[0] ?? '')->not->toContain('Unedited noisy line');
+});
+
+it('regenerates a single agenda summary surgically without overwriting manual minutes edits', function (): void {
+    [$secretariat, $session, $item] = discussionSitting();
+    $otherItem = AgendaItem::factory()->create([
+        'session_id' => $session->getKey(),
+        'position' => 8,
+        'item_number' => '8',
+        'title' => 'Health Clinic Resolution',
+        'status' => 'completed',
+        'started_at' => Carbon::parse('2026-08-31 09:40:00', 'Asia/Manila'),
+        'completed_at' => Carbon::parse('2026-08-31 09:55:00', 'Asia/Manila'),
+    ]);
+
+    $start = offsetFromSittingStart($session, '09:20:00');
+    $otherStart = offsetFromSittingStart($session, '09:45:00');
+
+    chamberTranscript($session, [
+        [
+            'index' => 1,
+            'start' => $start,
+            'end' => $start + 15,
+            'text' => 'Updated flood control funding discussion.',
+            'speaker' => 'Corazon Manalo',
+            'attributed' => true,
+            'confidence' => 0.94,
+            'agenda_item_id' => $item->getKey(),
+        ],
+        [
+            'index' => 2,
+            'start' => $otherStart,
+            'end' => $otherStart + 15,
+            'text' => 'Clinic staffing update.',
+            'speaker' => 'Rafael Dizon',
+            'attributed' => true,
+            'confidence' => 0.92,
+            'agenda_item_id' => $otherItem->getKey(),
+        ],
+    ]);
+
+    bindDiscussionChat(new RecordingDiscussionChat('Initial summary text.'));
+    $minutes = app(LegislativeMinutesGenerator::class)->draftFromSession($secretariat, $session->fresh(['agendaItems']));
+
+    $minutes->update([
+        'content' => $minutes->content."\n\n## Secretariat Manual Addendum\nVerified by clerk.",
+        'revision' => 2,
+    ]);
+
+    bindDiscussionChat(new RecordingDiscussionChat('Corazon Manalo presented updated flood control funding figures.'));
+
+    test()->actingAs($secretariat)
+        ->post(route('minutes.agenda.regenerate-summary', ['minute' => $minutes, 'agendaItem' => $item]))
+        ->assertRedirect()
+        ->assertSessionHas('success', 'minutes.agenda_summary_updated');
+
+    $fresh = $minutes->fresh();
+
+    expect((string) $fresh->content)
+        ->toContain('  - '.MinutesDiscussionSummarizer::PREFIX.' Corazon Manalo presented updated flood control funding figures.')
+        ->toContain('  - '.MinutesDiscussionSummarizer::PREFIX.' Initial summary text.')
+        ->toContain('Verified by clerk.')
+        ->and($fresh->revision)->toBe(3)
+        ->and($fresh->ai_metadata['discussion_summaries'][$item->getKey()]['summarized_at'] ?? null)->not->toBeNull();
+});
+
+it('refuses per-agenda summary regeneration on finalized minutes and reports unavailable ai', function (): void {
+    [$secretariat, $session, $item] = discussionSitting();
+    chamberTranscript($session, [
+        [
+            'index' => 1,
+            'start' => offsetFromSittingStart($session, '09:20:00'),
+            'end' => offsetFromSittingStart($session, '09:20:10'),
+            'text' => 'Discussion turn.',
+            'speaker' => 'Corazon Manalo',
+            'attributed' => true,
+            'confidence' => 0.95,
+            'agenda_item_id' => $item->getKey(),
+        ],
+    ]);
+
+    $editable = Minutes::factory()->create([
+        'session_id' => $session->getKey(),
+        'status' => 'edit',
+        'content' => "## Proceedings\n- 09:18–09:31 7. Sample Ordinance",
+        'prepared_by' => $secretariat->getKey(),
+    ]);
+
+    test()->actingAs($secretariat)
+        ->post(route('minutes.agenda.regenerate-summary', ['minute' => $editable, 'agendaItem' => $item]))
+        ->assertRedirect()
+        ->assertSessionHas('error', 'minutes.agenda_summary_unavailable');
+
+    $finalized = Minutes::factory()->finalized()->create([
+        'session_id' => LegislativeSession::factory()->adjourned()->create()->getKey(),
+        'prepared_by' => $secretariat->getKey(),
+    ]);
+    $finalizedItem = AgendaItem::factory()->create(['session_id' => $finalized->session_id]);
+
+    test()->actingAs($secretariat)
+        ->post(route('minutes.agenda.regenerate-summary', ['minute' => $finalized, 'agendaItem' => $finalizedItem]))
+        ->assertForbidden();
 });

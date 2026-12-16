@@ -4,6 +4,7 @@ use App\Contracts\AI\TranscriptionService;
 use App\DTO\AI\TranscriptionResult;
 use App\Enums\UserRole;
 use App\Events\TranscriptSegmentReceived;
+use App\Jobs\Sessions\ProcessChamberChunkJob;
 use App\Models\AgendaItem;
 use App\Models\LegislativeSession;
 use App\Models\Transcript;
@@ -296,4 +297,36 @@ it('stamps original STT fields on live segments without broadcasting them', func
         return $event->segment['text'] === 'Hello from the floor.'
             && ! array_key_exists('original_text', $event->segment);
     });
+});
+
+it('stamps the active in-progress agenda item onto live chamber chunks', function (): void {
+    ['session' => $session, 'item' => $item] = transcriptSessionWithAgenda();
+
+    $transcript = Transcript::factory()->create([
+        'session_id' => $session->getKey(),
+        'source' => 'chamber_channels',
+        'status' => 'processing',
+        'segments' => [],
+        'full_text' => '',
+    ]);
+
+    Storage::disk('local')->put('sessions/test-chunk.wav', 'fake-wav-audio');
+
+    app()->call([
+        new ProcessChamberChunkJob(
+            transcriptId: $transcript->getKey(),
+            channelIndex: 1,
+            seq: 0,
+            startedAtMs: 5000,
+            path: 'sessions/test-chunk.wav',
+            disk: 'local',
+        ),
+        'handle',
+    ]);
+
+    $stored = $transcript->fresh()->segments[0] ?? null;
+
+    expect($stored)->not->toBeNull()
+        ->and($stored['agenda_item_id'] ?? null)->toBe($item->getKey())
+        ->and($stored['original_agenda_item_id'] ?? null)->toBe($item->getKey());
 });

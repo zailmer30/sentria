@@ -16,5 +16,8 @@ final readonly class ContextChunk
         public ?int $pageNumber = null,
         public ?string $sectionHeading = null,
         public ?string $sectionNumber = null,
+        public ?string $citationNumber = null,
+        public ?string $legislativeStatusLabel = null,
+        public ?string $lifecycleWarning = null,
     ) {}
 }

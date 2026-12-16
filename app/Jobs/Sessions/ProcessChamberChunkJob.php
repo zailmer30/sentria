@@ -77,6 +77,11 @@ class ProcessChamberChunkJob implements ShouldQueue
 
         $keywords = $this->agendaKeywords($transcript->agendaItem);
         $offsetSeconds = $this->startedAtMs / 1000;
+        $activeAgendaItemId = $session->agendaItems()
+            ->where('status', 'in-progress')
+            ->orderBy('position')
+            ->value('id');
+        $agendaItemId = is_string($activeAgendaItemId) && $activeAgendaItemId !== '' ? $activeAgendaItemId : null;
 
         try {
             $result = $transcription->transcribeSessionAudio(
@@ -119,6 +124,7 @@ class ProcessChamberChunkJob implements ShouldQueue
                 'text' => $text,
                 'confidence' => isset($segment['confidence']) ? (float) $segment['confidence'] : null,
                 'language' => isset($segment['language']) ? (string) $segment['language'] : $result->language,
+                'agenda_item_id' => $agendaItemId,
             ];
 
             if ($mixer) {

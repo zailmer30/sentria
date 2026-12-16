@@ -142,7 +142,7 @@ class SessionAssistantService
         ];
     }
 
-    public function ask(User $user, LegislativeSession $session, string $question): RagResult
+    public function ask(User $user, LegislativeSession $session, string $question, ?AgendaItem $focus = null): RagResult
     {
         $this->assertAvailable($user, $session);
 
@@ -150,7 +150,7 @@ class SessionAssistantService
         abort_if($question === '', 422, 'Question is required.');
 
         $session->loadMissing(['agendaItems.document']);
-        $current = $this->resolveCurrentAgendaItem($session);
+        $current = $this->resolveFocusedAgendaItem($session, $focus);
         $documentContext = null;
 
         if ($current?->document instanceof Document && $this->access->userCanView($user, $current->document)) {
@@ -327,6 +327,11 @@ class SessionAssistantService
                 continue;
             }
 
+            $params = array_filter([
+                'page' => $hit->pageNumber,
+                'section' => $hit->sectionNumber,
+            ], static fn (mixed $value): bool => $value !== null && $value !== '');
+
             $enriched[] = [
                 'embedding_id' => $hit->embeddingId,
                 'document_id' => $hit->documentId,
@@ -338,7 +343,7 @@ class SessionAssistantService
                 'page_number' => $hit->pageNumber,
                 'section_heading' => $hit->sectionHeading,
                 'section_number' => $hit->sectionNumber,
-                'url' => route('documents.show', $document->slug),
+                'url' => route('documents.show', $document->slug).($params === [] ? '' : '?'.http_build_query($params)),
             ];
         }
 

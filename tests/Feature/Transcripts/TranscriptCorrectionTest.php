@@ -1,7 +1,10 @@
 <?php
 
 use App\Enums\UserRole;
+use App\Models\AgendaItem;
 use App\Models\LegislativeSession;
+use App\Models\Minutes;
+use App\Models\SessionGuest;
 use App\Models\Transcript;
 use App\Models\TranscriptSegmentEdit;
 use App\Models\User;
@@ -248,5 +251,191 @@ it('lists segment edits for correctors and hides originals from viewers', functi
             ->where('transcript.segments.0.text', 'Corrected official wording.')
             ->missing('transcript.segments.0.original_text')
             ->missing('transcript.corrections')
+        );
+});
+
+it('allows assigning guests, custom speakers, officers, unassigning, and reassigning agenda items', function (): void {
+    ['secretariat' => $secretariat, 'session' => $session, 'transcript' => $transcript] = correctionFixtures();
+
+    $presiding = User::factory()->create([
+        'is_active' => true,
+        'display_name' => 'Hon. Presiding Chair',
+    ])->assignRole(UserRole::PresidingOfficer->value);
+
+    $session->update(['presiding_officer_id' => $presiding->getKey()]);
+
+    $guest = SessionGuest::factory()->create([
+        'session_id' => $session->getKey(),
+        'name' => 'Engr. Maria Santos',
+        'organization' => 'Provincial Engineering Office',
+    ]);
+
+    $agendaItem = AgendaItem::factory()->create([
+        'session_id' => $session->getKey(),
+        'item_number' => '4',
+        'title' => 'Bridge Repair Appropriation',
+    ]);
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Officer opening remarks.',
+            'speaker_id' => $presiding->getKey(),
+            'agenda_item_id' => $agendaItem->getKey(),
+        ])
+        ->assertOk()
+        ->assertJsonPath('transcript.segments.0.speaker_id', $presiding->getKey())
+        ->assertJsonPath('transcript.segments.0.speaker', 'Hon. Presiding Chair')
+        ->assertJsonPath('transcript.segments.0.agenda_item_id', $agendaItem->getKey());
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Technical briefing from engineering.',
+            'speaker_guest_id' => $guest->getKey(),
+        ])
+        ->assertOk()
+        ->assertJsonPath('transcript.segments.0.speaker_guest_id', $guest->getKey())
+        ->assertJsonPath('transcript.segments.0.speaker_id', null)
+        ->assertJsonPath('transcript.segments.0.speaker', 'Engr. Maria Santos');
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Public comment wording.',
+            'speaker_name' => 'Barangay Captain Cruz',
+        ])
+        ->assertOk()
+        ->assertJsonPath('transcript.segments.0.speaker', 'Barangay Captain Cruz')
+        ->assertJsonPath('transcript.segments.0.speaker_guest_id', null)
+        ->assertJsonPath('transcript.segments.0.attributed', true);
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Public comment wording.',
+            'unassign_speaker' => true,
+        ])
+        ->assertOk()
+        ->assertJsonPath('transcript.segments.0.attributed', false)
+        ->assertJsonPath('transcript.segments.0.speaker', null);
+
+    expect(TranscriptSegmentEdit::query()->where('transcript_id', $transcript->getKey())->where('field', 'agenda_item')->count())
+        ->toBe(1);
+});
+
+it('rejects conflicting speaker fields and cross-session guests or agenda items', function (): void {
+    ['secretariat' => $secretariat, 'session' => $session, 'transcript' => $transcript] = correctionFixtures();
+    $otherSession = LegislativeSession::factory()->create();
+    $otherGuest = SessionGuest::factory()->create(['session_id' => $otherSession->getKey()]);
+    $otherItem = AgendaItem::factory()->create(['session_id' => $otherSession->getKey()]);
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Conflict test.',
+            'gallery' => true,
+            'speaker_name' => 'Someone',
+        ])
+        ->assertUnprocessable();
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Cross-session guest.',
+            'speaker_guest_id' => $otherGuest->getKey(),
+        ])
+        ->assertUnprocessable();
+
+    $this->actingAs($secretariat)
+        ->patchJson(route('sessions.transcript.correct', [
+            'session' => $session,
+            'transcript' => $transcript,
+            'segmentIndex' => 0,
+        ]), [
+            'text' => 'Cross-session agenda.',
+            'agenda_item_id' => $otherItem->getKey(),
+        ])
+        ->assertUnprocessable();
+});
+
+it('exposes transcript workspace props on minutes show and edit while protecting originals from viewers', function (): void {
+    ['secretariat' => $secretariat, 'member' => $member, 'session' => $session, 'transcript' => $transcript] = correctionFixtures();
+
+    $item = AgendaItem::factory()->create([
+        'session_id' => $session->getKey(),
+        'item_number' => '1',
+        'title' => 'Call to Order',
+    ]);
+
+    $transcript->update([
+        'segments' => [
+            [
+                'index' => 0,
+                'start' => 0.0,
+                'end' => 5.0,
+                'speaker' => 'Speaker 1',
+                'text' => 'Edited text.',
+                'original_text' => 'Original text.',
+                'agenda_item_id' => $item->getKey(),
+                'edited_at' => now()->toIso8601String(),
+            ],
+        ],
+    ]);
+
+    $minutes = Minutes::factory()->create([
+        'session_id' => $session->getKey(),
+        'status' => 'secretariat-review',
+        'content' => "## Proceedings\n- 09:00–09:05 1. Call to Order",
+        'prepared_by' => $secretariat->getKey(),
+    ]);
+
+    $this->actingAs($secretariat)
+        ->get(route('minutes.show', $minutes))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Minutes/Show')
+            ->where('can.viewTranscript', true)
+            ->where('can.correctTranscript', true)
+            ->where('transcript.segments.0.original_text', 'Original text.')
+            ->where('segment_agenda_map.0', $item->getKey())
+            ->has('agenda_items', 1)
+            ->has('speaker_options.members')
+        );
+
+    $this->actingAs($secretariat)
+        ->get(route('minutes.edit', $minutes))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Minutes/Edit')
+            ->where('can.correctTranscript', true)
+            ->has('transcript.segments', 1)
+        );
+
+    $this->actingAs($member)
+        ->get(route('minutes.show', $minutes))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Minutes/Show')
+            ->where('can.correctTranscript', false)
+            ->missing('transcript.segments.0.original_text')
         );
 });

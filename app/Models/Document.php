@@ -26,6 +26,7 @@ use OwenIt\Auditing\Contracts\Auditable;
 use Spatie\ModelStates\HasStates;
 
 /**
+ * @property string $title
  * @property DocumentType $document_type
  * @property DocumentWorkflowStatus $status
  * @property Confidentiality $confidentiality

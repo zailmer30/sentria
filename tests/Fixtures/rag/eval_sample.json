@@ -1,0 +1,8 @@
+[
+    {
+        "id": "out-of-corpus-negative",
+        "question": "xyzzy-plugh-quux-unrelated-query-not-in-records",
+        "expected_document_slugs": [],
+        "expect_insufficient_evidence": true
+    }
+]

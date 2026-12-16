@@ -13,6 +13,7 @@ use App\Services\Audit\AuditLogger;
 use App\Services\Documents\DocumentAccessService;
 use App\Services\Documents\DocumentTextStore;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Str;
 use Pgvector\Laravel\Distance;
 
@@ -69,8 +70,13 @@ class EmbeddingRelatedDocumentService implements RelatedDocumentService
             ->tap(fn ($builder) => $this->access->scopeVisibleTo($builder, $user));
 
         $rows = DocumentEmbedding::query()
-            ->select('document_embeddings.*')
             ->whereIn('document_id', $visibleDocumentIds)
+            ->whereExists(function (Builder $sub): void {
+                $sub->selectRaw('1')
+                    ->from('document_versions')
+                    ->whereColumn('document_versions.id', 'document_embeddings.document_version_id')
+                    ->where('document_versions.is_current', true);
+            })
             ->nearestNeighbors('embedding', $vector, Distance::Cosine)
             ->limit(max($limit * 6, 24))
             ->get();

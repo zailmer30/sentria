@@ -123,14 +123,18 @@ export type TranscriptSegment = {
     end: number;
     speaker?: string | null;
     speaker_id?: string | null;
+    speaker_guest_id?: string | null;
     attributed?: boolean;
     text: string;
     confidence?: number | null;
     language?: string | null;
+    agenda_item_id?: string | null;
     original_text?: string;
     original_speaker?: string | null;
     original_speaker_id?: string | null;
+    original_speaker_guest_id?: string | null;
     original_attributed?: boolean;
+    original_agenda_item_id?: string | null;
     is_edited?: boolean;
     edited_at?: string | null;
     edited_by?: string | null;

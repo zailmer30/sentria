@@ -32,33 +32,113 @@ class AgendaTranscriptSlicer
     }
 
     /**
+     * @return list<array{text: string, speaker: string|null, attributed: bool, language: string|null}>
+     */
+    public function speechForItem(LegislativeSession $session, AgendaItem $item): array
+    {
+        return $this->speechByItem($session)[(string) $item->getKey()] ?? [];
+    }
+
+    /**
+     * Resolve each segment index in a transcript to its agenda item ID.
+     * Explicit segment `agenda_item_id` takes precedence over timestamp windows.
+     *
+     * @return array<int, string|null>
+     */
+    public function resolveSegmentAgendaMap(LegislativeSession $session, Transcript $transcript): array
+    {
+        $session->loadMissing('agendaItems');
+        $validItemIds = $session->agendaItems
+            ->mapWithKeys(static fn (AgendaItem $item): array => [(string) $item->getKey() => true])
+            ->all();
+
+        $windows = $transcript->source === 'chamber_channels'
+            ? $this->itemWindows($session)
+            : [];
+        $fallbackUploadItemId = is_string($transcript->agenda_item_id) && isset($validItemIds[$transcript->agenda_item_id])
+            ? $transcript->agenda_item_id
+            : null;
+
+        /** @var list<array<string, mixed>> $segments */
+        $segments = is_array($transcript->segments) ? $transcript->segments : [];
+        $map = [];
+
+        foreach ($this->transcripts->sortSegments($segments) as $segment) {
+            $index = (int) ($segment['index'] ?? 0);
+            $explicit = $segment['agenda_item_id'] ?? null;
+
+            if (is_string($explicit) && $explicit !== '' && isset($validItemIds[$explicit])) {
+                $map[$index] = $explicit;
+
+                continue;
+            }
+
+            if ($transcript->source === 'chamber_channels') {
+                $window = $windows !== []
+                    ? $this->windowForOffset($windows, (float) ($segment['start'] ?? 0))
+                    : null;
+                $map[$index] = $window['item_id'] ?? null;
+
+                continue;
+            }
+
+            $map[$index] = $fallbackUploadItemId;
+        }
+
+        return $map;
+    }
+
+    /**
+     * Latest `edited_at` ISO timestamp per agenda item for staleness badges.
+     *
+     * @return array<string, string>
+     */
+    public function latestEditTimestampsByItem(LegislativeSession $session, Transcript $transcript): array
+    {
+        $agendaMap = $this->resolveSegmentAgendaMap($session, $transcript);
+        /** @var list<array<string, mixed>> $segments */
+        $segments = is_array($transcript->segments) ? $transcript->segments : [];
+        $latest = [];
+
+        foreach ($segments as $segment) {
+            $editedAt = $segment['edited_at'] ?? null;
+
+            if (! is_string($editedAt) || trim($editedAt) === '') {
+                continue;
+            }
+
+            $index = (int) ($segment['index'] ?? 0);
+            $itemId = $agendaMap[$index] ?? null;
+
+            if ($itemId === null) {
+                continue;
+            }
+
+            if (! isset($latest[$itemId]) || strcmp($editedAt, $latest[$itemId]) > 0) {
+                $latest[$itemId] = $editedAt;
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
      * @return array<string, list<array{text: string, speaker: string|null, attributed: bool, language: string|null}>>
      */
     private function sliceChamber(LegislativeSession $session, Transcript $transcript): array
     {
-        $epoch = $session->actual_start_at ?? $session->created_at;
-
-        if (! $epoch instanceof Carbon) {
-            return [];
-        }
-
-        $windows = $this->itemWindows($session);
-
-        if ($windows === []) {
-            return [];
-        }
-
+        $agendaMap = $this->resolveSegmentAgendaMap($session, $transcript);
         $byItem = [];
 
         foreach ($this->usableSegments($transcript) as $segment) {
-            $offset = (float) ($segment['start'] ?? 0);
-            $window = $this->windowForOffset($windows, $offset);
+            $index = (int) ($segment['index'] ?? 0);
+            $itemId = $agendaMap[$index] ?? null;
 
-            if ($window === null) {
+            if ($itemId === null) {
                 continue;
             }
 
-            $byItem[$window['item_id']][] = $this->turnFromSegment($segment);
+            $byItem[$itemId][] = $this->turnFromSegment($segment);
         }
 
         return $byItem;
@@ -201,7 +281,11 @@ class AgendaTranscriptSlicer
         foreach ($this->transcripts->sortSegments($segments) as $segment) {
             $text = trim((string) ($segment['text'] ?? ''));
 
-            if ($text === '' || $this->isLowConfidence($segment['confidence'] ?? null)) {
+            if ($text === '') {
+                continue;
+            }
+
+            if ($this->isLowConfidence($segment['confidence'] ?? null) && ! $this->isHumanEdited($segment)) {
                 continue;
             }
 
@@ -209,6 +293,19 @@ class AgendaTranscriptSlicer
         }
 
         return $usable;
+    }
+
+    /**
+     * @param  array<string, mixed>  $segment
+     */
+    private function isHumanEdited(array $segment): bool
+    {
+        if (isset($segment['edited_at']) && is_string($segment['edited_at']) && trim($segment['edited_at']) !== '') {
+            return true;
+        }
+
+        return array_key_exists('original_text', $segment)
+            && trim((string) ($segment['text'] ?? '')) !== trim((string) $segment['original_text']);
     }
 
     /**
