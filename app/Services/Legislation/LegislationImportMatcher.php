@@ -8,6 +8,7 @@ use App\DTO\Legislation\LegislationImportZipEntry;
 use App\Enums\LegislationKind;
 use App\Models\Ordinance;
 use App\Models\Resolution;
+use Illuminate\Support\Carbon;
 
 class LegislationImportMatcher
 {
@@ -16,39 +17,31 @@ class LegislationImportMatcher
     /**
      * @param  list<LegislationImportCsvRow>  $rows
      * @param  list<LegislationImportZipEntry>  $files
+     * @param  array<int, string>  $manualPairings
      */
-    public function match(LegislationKind $kind, array $rows, array $files): LegislationImportPreview
-    {
+    public function match(
+        LegislationKind $kind,
+        array $rows,
+        array $files,
+        array $manualPairings = [],
+    ): LegislationImportPreview {
         $existing = $this->existingKeys($kind);
         $filesByKey = [];
-        $unmatchedFiles = [];
-        $claimedFiles = [];
+        $filesByEntry = [];
+        $claimedEntries = [];
 
         foreach ($files as $file) {
-            if ($file->key === null) {
-                $unmatchedFiles[] = [
-                    'filename' => $file->basename,
-                    'entry' => $file->entryName,
-                    'reason' => 'unparsed',
-                ];
+            $filesByEntry[$file->entryName] = $file;
 
+            if ($file->key === null) {
                 continue;
             }
 
             $key = $file->key->value();
 
-            if (isset($filesByKey[$key])) {
-                $unmatchedFiles[] = [
-                    'filename' => $file->basename,
-                    'entry' => $file->entryName,
-                    'reason' => 'duplicate_file',
-                    'key' => $key,
-                ];
-
-                continue;
+            if (! isset($filesByKey[$key])) {
+                $filesByKey[$key] = $file;
             }
-
-            $filesByKey[$key] = $file;
         }
 
         $matched = [];
@@ -61,48 +54,71 @@ class LegislationImportMatcher
                 $invalid[] = [
                     'line' => $row->line,
                     'number' => $row->number,
+                    'series_year' => $row->year > 0 ? $row->year : null,
                     'title' => $row->title,
+                    'status' => $row->status,
                     'reason' => $row->error ?? 'invalid',
+                    'fields' => $row->fields,
                 ];
 
                 continue;
             }
 
             $key = $row->key->value();
+            $warnings = $this->rowWarnings($kind, $row);
+            $author = is_string($row->fields['author'] ?? null) ? $row->fields['author'] : null;
+            $coAuthors = is_array($row->fields['co_authors'] ?? null) ? $row->fields['co_authors'] : [];
 
             if (isset($existing[$key])) {
+                $autoFile = $filesByKey[$key] ?? null;
+
                 $duplicates[] = [
                     'line' => $row->line,
                     'number' => $row->number,
                     'series_year' => $row->year,
                     'title' => $row->title,
                     'existing_number' => $existing[$key],
-                    'filename' => $filesByKey[$key]->basename ?? null,
+                    'filename' => $autoFile?->basename,
                     'key' => $key,
                 ];
 
-                if (isset($filesByKey[$key])) {
-                    $claimedFiles[$key] = true;
+                if ($autoFile !== null) {
+                    $claimedEntries[$autoFile->entryName] = true;
                 }
 
                 continue;
             }
 
-            if (! isset($filesByKey[$key])) {
+            $file = null;
+            $pairedManually = false;
+            $manualEntry = $manualPairings[$row->line] ?? null;
+
+            if (is_string($manualEntry) && $manualEntry !== '' && isset($filesByEntry[$manualEntry]) && ! isset($claimedEntries[$manualEntry])) {
+                $file = $filesByEntry[$manualEntry];
+                $pairedManually = true;
+            } elseif (isset($filesByKey[$key]) && ! isset($claimedEntries[$filesByKey[$key]->entryName])) {
+                $file = $filesByKey[$key];
+            }
+
+            if ($file === null) {
                 $unmatchedRows[] = [
                     'line' => $row->line,
                     'number' => $row->number,
                     'series_year' => $row->year,
                     'title' => $row->title,
+                    'status' => $row->status,
+                    'author' => $author,
+                    'co_authors' => $coAuthors,
+                    'warnings' => $warnings,
                     'reason' => 'no_file',
                     'key' => $key,
+                    'fields' => $row->fields,
                 ];
 
                 continue;
             }
 
-            $file = $filesByKey[$key];
-            $claimedFiles[$key] = true;
+            $claimedEntries[$file->entryName] = true;
 
             $matched[] = [
                 'key' => $key,
@@ -111,14 +127,44 @@ class LegislationImportMatcher
                 'series_year' => $row->year,
                 'title' => $row->title,
                 'status' => $row->status,
+                'author' => $author,
+                'co_authors' => $coAuthors,
+                'warnings' => $warnings,
+                'manually_paired' => $pairedManually,
                 'filename' => $file->basename,
                 'entry' => $file->entryName,
                 'fields' => $row->fields,
             ];
         }
 
-        foreach ($filesByKey as $key => $file) {
-            if (isset($claimedFiles[$key])) {
+        $unmatchedFiles = [];
+
+        foreach ($files as $file) {
+            if (isset($claimedEntries[$file->entryName])) {
+                continue;
+            }
+
+            if ($file->key === null) {
+                $unmatchedFiles[] = [
+                    'filename' => $file->basename,
+                    'entry' => $file->entryName,
+                    'reason' => 'unparsed',
+                ];
+
+                continue;
+            }
+
+            $key = $file->key->value();
+            $primary = $filesByKey[$key] ?? null;
+
+            if ($primary !== null && $primary->entryName !== $file->entryName) {
+                $unmatchedFiles[] = [
+                    'filename' => $file->basename,
+                    'entry' => $file->entryName,
+                    'reason' => 'duplicate_file',
+                    'key' => $key,
+                ];
+
                 continue;
             }
 
@@ -137,6 +183,45 @@ class LegislationImportMatcher
             duplicates: $duplicates,
             invalid: $invalid,
         );
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function rowWarnings(LegislationKind $kind, LegislationImportCsvRow $row): array
+    {
+        $warnings = [];
+        $primaryColumn = $kind === LegislationKind::Ordinance ? 'enacted_on' : 'adopted_on';
+        $primaryRaw = $row->fields[$primaryColumn] ?? null;
+        $effectivityRaw = $row->fields['effectivity_date'] ?? null;
+
+        $primaryDate = null;
+
+        if (is_string($primaryRaw) && $primaryRaw !== '') {
+            try {
+                $primaryDate = Carbon::parse($primaryRaw);
+
+                if ($primaryDate->year !== $row->year) {
+                    $warnings[] = 'year_mismatch';
+                }
+            } catch (\Throwable) {
+                $primaryDate = null;
+            }
+        }
+
+        if ($primaryDate !== null && is_string($effectivityRaw) && $effectivityRaw !== '') {
+            try {
+                $effectivityDate = Carbon::parse($effectivityRaw);
+
+                if ($effectivityDate->lt($primaryDate)) {
+                    $warnings[] = 'effectivity_before_enactment';
+                }
+            } catch (\Throwable) {
+                // Invalid dates are caught in CSV parser validation.
+            }
+        }
+
+        return $warnings;
     }
 
     /**

@@ -37,6 +37,7 @@ class DocumentVersionService
      *     confidentiality?: string,
      *     abstract?: string|null,
      *     external_author?: string|null,
+     *     co_authors?: list<string>|null,
      *     enacting_clause?: string|null,
      *     explanatory_note?: string|null,
      *     committee_id?: string|null,
@@ -64,6 +65,7 @@ class DocumentVersionService
                 'slug' => $this->uniqueSlug($meta['title']),
                 'abstract' => $meta['abstract'] ?? null,
                 'external_author' => $meta['external_author'] ?? null,
+                'co_authors' => $this->normalizeCoAuthors($meta['co_authors'] ?? null),
                 'enacting_clause' => $meta['enacting_clause'] ?? null,
                 'explanatory_note' => $meta['explanatory_note'] ?? null,
                 'document_type' => $meta['document_type'],
@@ -266,6 +268,39 @@ class DocumentVersionService
         if ($basename !== '' && str_contains($basename, '.')) {
             throw new InvalidArgumentException('Filenames with multiple extensions are not permitted.');
         }
+    }
+
+    /**
+     * @param  list<string>|null  $coAuthors
+     * @return list<string>|null
+     */
+    private function normalizeCoAuthors(?array $coAuthors): ?array
+    {
+        if ($coAuthors === null || $coAuthors === []) {
+            return null;
+        }
+
+        $seen = [];
+        $normalized = [];
+
+        foreach ($coAuthors as $name) {
+            $trimmed = trim($name);
+
+            if ($trimmed === '') {
+                continue;
+            }
+
+            $lower = mb_strtolower($trimmed);
+
+            if (isset($seen[$lower])) {
+                continue;
+            }
+
+            $seen[$lower] = true;
+            $normalized[] = $trimmed;
+        }
+
+        return $normalized === [] ? null : $normalized;
     }
 
     private function uniqueSlug(string $title): string

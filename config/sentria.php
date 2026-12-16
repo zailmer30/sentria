@@ -343,4 +343,22 @@ return [
         'avatar_mimes' => ['jpeg', 'jpg', 'png', 'webp'],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Agenda & chamber media attachments
+    |--------------------------------------------------------------------------
+    |
+    | Reusable ceremonial media (national anthem, opening prayer, councilors'
+    | creed) and per-item agenda attachments (videos, audio, photos, PDFs,
+    | presentations, spreadsheets). Office documents are converted to PDF in
+    | the background when LibreOffice (soffice) is installed on the host.
+    |
+    */
+
+    'media' => [
+        'disk' => env('SENTRIA_MEDIA_DISK', env('FILESYSTEM_DISK', 'local')),
+        'max_kilobytes' => (int) env('SENTRIA_MEDIA_MAX_KB', 256000),
+        'soffice_bin' => env('SENTRIA_SOFFICE_BIN', '/usr/bin/soffice'),
+    ],
+
 ];

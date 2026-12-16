@@ -5,7 +5,7 @@ namespace App\DTO\Legislation;
 final readonly class LegislationImportCsvRow
 {
     /**
-     * @param  array<string, string|null>  $fields
+     * @param  array<string, mixed>  $fields
      */
     public function __construct(
         public int $line,

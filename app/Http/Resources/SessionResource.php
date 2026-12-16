@@ -4,7 +4,9 @@ namespace App\Http\Resources;
 
 use App\Enums\SessionType;
 use App\Models\AgendaItem;
+use App\Models\AgendaItemAttachment;
 use App\Models\Bookmark;
+use App\Models\ChamberMedia;
 use App\Models\Committee;
 use App\Models\CommitteeReport;
 use App\Models\Document;
@@ -66,6 +68,7 @@ class SessionResource
         $session->loadMissing([
             'agendaItems.document.currentVersion',
             'agendaItems.minutesCorrections.recorder',
+            'agendaItems.attachments.chamberMedia',
             'presidingOfficer',
             'secretary',
         ]);
@@ -102,7 +105,7 @@ class SessionResource
      */
     public static function agendaItem(AgendaItem $item, ?LegislativeSession $session = null, ?User $viewer = null): array
     {
-        $item->loadMissing('document.currentVersion');
+        $item->loadMissing(['document.currentVersion', 'attachments.chamberMedia']);
 
         $payload = [
             'id' => $item->getKey(),
@@ -139,6 +142,10 @@ class SessionResource
             'minutes_corrections' => $item->relationLoaded('minutesCorrections')
                 ? $item->minutesCorrections->map(fn (MinutesCorrection $row): array => self::minutesCorrection($row))->values()->all()
                 : [],
+            'attachments' => $item->attachments
+                ->map(fn (AgendaItemAttachment $attachment): array => self::agendaAttachment($attachment, $session?->getKey() ?? $item->session_id))
+                ->values()
+                ->all(),
         ];
 
         if ($session instanceof LegislativeSession && $viewer instanceof User) {
@@ -257,6 +264,7 @@ class SessionResource
             'agendaItems.document.committee',
             'agendaItems.document.referrals.committee',
             'agendaItems.document.subjectReports.submitter',
+            'agendaItems.attachments.chamberMedia',
             'agendaItems.minutesCorrections.recorder',
             'presidingOfficer',
             'secretary',
@@ -529,6 +537,7 @@ class SessionResource
             'document.committee',
             'document.referrals.committee',
             'document.subjectReports.submitter',
+            'attachments.chamberMedia',
         ]);
 
         $documentPayload = null;
@@ -581,6 +590,10 @@ class SessionResource
                 ? self::committeeHourReport($session, $item, $viewer)
                 : null,
             'document' => $documentPayload,
+            'attachments' => $item->attachments
+                ->map(fn (AgendaItemAttachment $attachment): array => self::agendaAttachment($attachment, $session?->getKey() ?? $item->session_id))
+                ->values()
+                ->all(),
         ];
 
         if ($session !== null) {
@@ -598,6 +611,43 @@ class SessionResource
         }
 
         return $payload;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public static function agendaAttachment(AgendaItemAttachment $attachment, string $sessionId): array
+    {
+        $attachment->loadMissing('chamberMedia');
+
+        $streamUrl = route('sessions.agenda.attachments.stream', [
+            'session' => $sessionId,
+            'agendaItem' => $attachment->agenda_item_id,
+            'attachment' => $attachment->getKey(),
+        ], false);
+
+        $previewUrl = $attachment->media_kind === ChamberMedia::KIND_PDF
+            ? $streamUrl
+            : ($attachment->hasPdfPreview() ? $streamUrl.'?variant=preview' : null);
+
+        return [
+            'id' => $attachment->getKey(),
+            'agenda_item_id' => $attachment->agenda_item_id,
+            'chamber_media_id' => $attachment->chamber_media_id,
+            'title' => $attachment->title,
+            'position' => $attachment->position,
+            'media_kind' => $attachment->media_kind,
+            'original_filename' => $attachment->original_filename,
+            'mime_type' => $attachment->mime_type,
+            'file_size' => $attachment->file_size,
+            'duration_seconds' => $attachment->duration_seconds,
+            'preview_status' => $attachment->resolvedPreviewStatus(),
+            'can_project' => $attachment->canProjectOnHall(),
+            'is_playable' => $attachment->isPlayableMedia(),
+            'stream_url' => $streamUrl,
+            'preview_url' => $previewUrl,
+            'download_url' => $streamUrl.'?download=1',
+        ];
     }
 
     /**

@@ -1,6 +1,8 @@
 import { DocumentPreviewDialog } from '@/components/documents/DocumentPreviewDialog';
+import { AgendaAttachmentsDialog } from '@/components/session/AgendaAttachmentsDialog';
 import { CalendarItemActions } from '@/components/session/CalendarDocket';
 import { MinutesCorrectionsPanel } from '@/components/session/MinutesCorrectionsPanel';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { FileDrop } from '@/components/ui/file-drop';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
@@ -9,6 +11,7 @@ import { Input, Textarea } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { StatusChip, toneForState, type StatusTone } from '@/components/ui/status';
 import { useTranslations } from '@/lib/i18n';
+import type { AgendaAttachmentItem, ChamberMediaItem } from '@/lib/mediaAttachments';
 import { cn } from '@/lib/utils';
 import {
     closestCenter,
@@ -34,14 +37,18 @@ import { Link, router, useForm } from '@inertiajs/react';
 import {
     Check,
     ChevronDown,
+    ChevronsUpDown,
     ChevronUp,
     Eye,
+    Film,
     GripVertical,
     Paperclip,
     Pencil,
     Plus,
+    Search,
     SquareArrowOutUpRight,
     Trash2,
+    X,
 } from 'lucide-react';
 import { FormEvent, useEffect, useMemo, useState } from 'react';
 
@@ -90,6 +97,7 @@ export type AgendaListItem = {
     can_undo?: boolean;
     carried_to?: { id: string; session_number: string; title: string } | null;
     minutes_corrections?: import('@/components/session/MinutesCorrectionsPanel').MinutesCorrectionRow[];
+    attachments?: AgendaAttachmentItem[];
 };
 
 type Props = {
@@ -138,6 +146,8 @@ export function AgendaBuilderToolbar({
     );
 }
 
+export type AgendaFilterMode = 'all' | 'attachable' | 'attention';
+
 /**
  * The order of business is a sequence the chamber can still rewrite until the
  * sitting is closed. Dragging a row is the primary rewrite; the chevrons remain
@@ -147,23 +157,45 @@ export function AgendaList({
     sessionId,
     items: serverItems,
     documents = [],
+    libraryItems = [],
+    mediaMaxKilobytes = 256000,
     editable = false,
     minutesConsideration = null,
     applyCorrections = false,
+    filter: controlledFilter,
+    onFilterChange,
 }: {
     sessionId: string;
     items: AgendaListItem[];
     documents?: DocumentOption[];
+    libraryItems?: ChamberMediaItem[];
+    mediaMaxKilobytes?: number;
     editable?: boolean;
     minutesConsideration?: MinutesConsideration | null;
     applyCorrections?: boolean;
+    filter?: AgendaFilterMode;
+    onFilterChange?: (next: AgendaFilterMode) => void;
 }) {
     const { t } = useTranslations();
     const [items, setItems] = useState(serverItems);
     const [prevServerItems, setPrevServerItems] = useState(serverItems);
     const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null);
     const [preview, setPreview] = useState<AgendaLinkedDocument | null>(null);
-    const sortable = editable && items.length > 1;
+    const [searchQuery, setSearchQuery] = useState('');
+    const [internalFilter, setInternalFilter] = useState<AgendaFilterMode>('all');
+    const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
+
+    const activeFilter = controlledFilter ?? internalFilter;
+    const setActiveFilter = (next: AgendaFilterMode) => {
+        if (onFilterChange) {
+            onFilterChange(next);
+        } else {
+            setInternalFilter(next);
+        }
+    };
+
+    const isFiltered = searchQuery.trim() !== '' || activeFilter !== 'all';
+    const sortable = editable && items.length > 1 && !isFiltered;
     // One item with a linked measure reserves the column for all of them, so
     // the status pills still line up down the list.
     const documented = items.some((item) => Boolean(item.document));
@@ -175,6 +207,131 @@ export function AgendaList({
     if (serverItems !== prevServerItems) {
         setPrevServerItems(serverItems);
         setItems(serverItems);
+    }
+
+    const childCounts = useMemo(() => {
+        const counts = new Map<string, number>();
+
+        for (const row of items) {
+            if (row.parent_id) {
+                counts.set(row.parent_id, (counts.get(row.parent_id) ?? 0) + 1);
+            }
+        }
+
+        return counts;
+    }, [items]);
+
+    const groupIds = useMemo(
+        () => items.filter((row) => (childCounts.get(row.id) ?? 0) > 0).map((row) => row.id),
+        [items, childCounts],
+    );
+
+    const hasMinutesChildParents = useMemo(() => {
+        const set = new Set<string>();
+
+        for (const row of items) {
+            if (row.parent_id && (row.document_id || row.document)) {
+                set.add(row.parent_id);
+            }
+        }
+
+        return set;
+    }, [items]);
+
+    const attentionCount = useMemo(
+        () =>
+            items.filter(
+                (row) =>
+                    row.category === 'approval-minutes' &&
+                    !row.document_id &&
+                    !row.document &&
+                    !hasMinutesChildParents.has(row.id),
+            ).length,
+        [items, hasMinutesChildParents],
+    );
+
+    const visibleItems = useMemo(() => {
+        const query = searchQuery.trim().toLowerCase();
+
+        if (!isFiltered) {
+            if (collapsedIds.size === 0) {
+                return items;
+            }
+
+            const byId = new Map(items.map((row) => [row.id, row]));
+
+            return items.filter((row) => {
+                let parentId = row.parent_id ?? null;
+                let guard = 0;
+
+                while (parentId && guard < 6) {
+                    if (collapsedIds.has(parentId)) {
+                        return false;
+                    }
+                    parentId = byId.get(parentId)?.parent_id ?? null;
+                    guard += 1;
+                }
+
+                return true;
+            });
+        }
+
+        const byId = new Map(items.map((row) => [row.id, row]));
+        const includedIds = new Set<string>();
+
+        for (const row of items) {
+            const matchesSearch =
+                query === '' ||
+                row.title.toLowerCase().includes(query) ||
+                (row.description ?? '').toLowerCase().includes(query) ||
+                (row.item_number ?? '').toLowerCase().includes(query);
+
+            let matchesFilter = true;
+
+            if (activeFilter === 'attachable') {
+                matchesFilter = isAttachableHeading(row) || Boolean(row.document_id || row.document);
+            } else if (activeFilter === 'attention') {
+                matchesFilter =
+                    row.category === 'approval-minutes' &&
+                    !row.document_id &&
+                    !row.document &&
+                    !hasMinutesChildParents.has(row.id);
+            }
+
+            if (matchesSearch && matchesFilter) {
+                includedIds.add(row.id);
+                let parentId = row.parent_id ?? null;
+                let guard = 0;
+
+                while (parentId && guard < 6) {
+                    includedIds.add(parentId);
+                    parentId = byId.get(parentId)?.parent_id ?? null;
+                    guard += 1;
+                }
+            }
+        }
+
+        return items.filter((row) => includedIds.has(row.id));
+    }, [items, isFiltered, collapsedIds, searchQuery, activeFilter, hasMinutesChildParents]);
+
+    const allCollapsed = groupIds.length > 0 && groupIds.every((id) => collapsedIds.has(id));
+
+    function toggleSection(id: string) {
+        setCollapsedIds((current) => {
+            const next = new Set(current);
+
+            if (next.has(id)) {
+                next.delete(id);
+            } else {
+                next.add(id);
+            }
+
+            return next;
+        });
+    }
+
+    function toggleAllSections() {
+        setCollapsedIds(allCollapsed ? new Set() : new Set(groupIds));
     }
 
     const activeItem = items.find((item) => item.id === activeId) ?? null;
@@ -232,80 +389,191 @@ export function AgendaList({
         persist(arrayMove(items, oldIndex, newIndex));
     }
 
+    const filterChipClass = (active: boolean) =>
+        cn(
+            'inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors duration-[var(--duration-fast)]',
+            active
+                ? 'border-accent bg-accent text-[var(--color-accent-on)]'
+                : 'border-line bg-surface text-ink-muted hover:border-line-strong hover:text-ink',
+        );
+
     return (
         <>
-            <DndContext
-                sensors={sensors}
-                collisionDetection={closestCenter}
-                modifiers={[restrictToVerticalAxis, restrictToParentElement]}
-                accessibility={{
-                    screenReaderInstructions: { draggable: t('sessions.agenda_drag_instructions') },
-                    announcements: {
-                        onDragStart({ active }) {
-                            return t('sessions.agenda_drag_picked', { title: titleFor(items, active.id) });
-                        },
-                        onDragOver({ active, over }) {
-                            if (!over) {
-                                return;
-                            }
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line bg-surface-alt/50 px-5 py-2.5">
+                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                    <div className="relative min-w-44 flex-1 sm:max-w-64">
+                        <Search
+                            aria-hidden="true"
+                            strokeWidth={1.75}
+                            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-ink-faint"
+                        />
+                        <Input
+                            value={searchQuery}
+                            onChange={(event) => setSearchQuery(event.target.value)}
+                            placeholder={t('sessions.agenda_search')}
+                            aria-label={t('sessions.agenda_search')}
+                            className="h-8 pr-7 pl-8 text-xs"
+                        />
+                        {searchQuery ? (
+                            <button
+                                type="button"
+                                onClick={() => setSearchQuery('')}
+                                aria-label={t('actions.close')}
+                                className="absolute top-1/2 right-2 -translate-y-1/2 rounded-[var(--radius-xs)] p-0.5 text-ink-faint hover:text-ink"
+                            >
+                                <X aria-hidden="true" strokeWidth={2} className="size-3" />
+                            </button>
+                        ) : null}
+                    </div>
 
-                            return t('sessions.agenda_drag_moved', {
-                                title: titleFor(items, active.id),
-                                position: positionFor(items, over.id),
-                            });
-                        },
-                        onDragEnd({ active, over }) {
-                            if (!over) {
-                                return t('sessions.agenda_drag_cancelled');
-                            }
+                    <div className="flex flex-wrap items-center gap-1" role="group" aria-label={t('sessions.agenda')}>
+                        <button
+                            type="button"
+                            onClick={() => setActiveFilter('all')}
+                            className={filterChipClass(activeFilter === 'all')}
+                        >
+                            {t('sessions.agenda_filter_all')}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setActiveFilter('attachable')}
+                            className={filterChipClass(activeFilter === 'attachable')}
+                        >
+                            {t('sessions.agenda_filter_business')}
+                        </button>
+                        {attentionCount > 0 || activeFilter === 'attention' ? (
+                            <button
+                                type="button"
+                                onClick={() => setActiveFilter('attention')}
+                                className={filterChipClass(activeFilter === 'attention')}
+                            >
+                                {activeFilter !== 'attention' ? (
+                                    <span aria-hidden="true" className="size-1.5 rounded-full bg-warning" />
+                                ) : null}
+                                {t('sessions.agenda_filter_attention')}
+                                {attentionCount > 0 ? (
+                                    <span className="tabular font-mono text-2xs opacity-85">{attentionCount}</span>
+                                ) : null}
+                            </button>
+                        ) : null}
+                    </div>
+                </div>
 
-                            return t('sessions.agenda_drag_dropped', {
-                                title: titleFor(items, active.id),
-                                position: positionFor(items, over.id),
-                            });
-                        },
-                        onDragCancel() {
-                            return t('sessions.agenda_drag_cancelled');
-                        },
-                    },
-                }}
-                onDragStart={({ active }) => setActiveId(active.id)}
-                onDragCancel={() => setActiveId(null)}
-                onDragEnd={onDragEnd}
-            >
-                <ol className="divide-y divide-line">
-                    <SortableContext items={items.map((item) => item.id)} strategy={verticalListSortingStrategy}>
-                        {items.map((item) => (
-                            <AgendaRow
-                                key={item.id}
-                                sessionId={sessionId}
-                                item={item}
-                                items={items}
-                                documents={
-                                    item.category === 'approval-minutes'
-                                        ? (minutesConsideration?.documents ?? documents)
-                                        : documents
+                {groupIds.length > 0 && !isFiltered ? (
+                    <Button type="button" variant="ghost" size="sm" onClick={toggleAllSections} className="h-7 px-2 text-xs">
+                        <ChevronsUpDown aria-hidden="true" strokeWidth={1.75} className="size-3.5" />
+                        {allCollapsed ? t('sessions.agenda_expand_sections') : t('sessions.agenda_collapse_sections')}
+                    </Button>
+                ) : null}
+            </div>
+
+            {visibleItems.length === 0 ? (
+                <div className="flex flex-col items-center gap-2.5 px-5 py-10 text-center">
+                    <p className="text-sm text-ink-muted">{t('sessions.agenda_filter_empty')}</p>
+                    <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => {
+                            setSearchQuery('');
+                            setActiveFilter('all');
+                        }}
+                    >
+                        {t('sessions.agenda_filter_clear')}
+                    </Button>
+                </div>
+            ) : (
+                <DndContext
+                    sensors={sensors}
+                    collisionDetection={closestCenter}
+                    modifiers={[restrictToVerticalAxis, restrictToParentElement]}
+                    accessibility={{
+                        screenReaderInstructions: { draggable: t('sessions.agenda_drag_instructions') },
+                        announcements: {
+                            onDragStart({ active }) {
+                                return t('sessions.agenda_drag_picked', { title: titleFor(items, active.id) });
+                            },
+                            onDragOver({ active, over }) {
+                                if (!over) {
+                                    return;
                                 }
-                                editable={editable}
-                                sortable={sortable}
-                                documented={documented}
-                                minutesConsideration={minutesConsideration}
-                                applyCorrections={applyCorrections}
-                                onMove={move}
-                                onView={(document) => setPreview(document)}
-                            />
-                        ))}
-                    </SortableContext>
-                </ol>
-                <DragOverlay>
-                    {activeItem ? (
-                        <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-line bg-surface px-4 py-2.5 shadow-[var(--shadow-md)]">
-                            <GripVertical aria-hidden="true" strokeWidth={2} className="size-4 text-ink-faint" />
-                            <span className="text-sm font-medium text-ink">{activeItem.title}</span>
-                        </div>
-                    ) : null}
-                </DragOverlay>
-            </DndContext>
+
+                                return t('sessions.agenda_drag_moved', {
+                                    title: titleFor(items, active.id),
+                                    position: positionFor(items, over.id),
+                                });
+                            },
+                            onDragEnd({ active, over }) {
+                                if (!over) {
+                                    return t('sessions.agenda_drag_cancelled');
+                                }
+
+                                return t('sessions.agenda_drag_dropped', {
+                                    title: titleFor(items, active.id),
+                                    position: positionFor(items, over.id),
+                                });
+                            },
+                            onDragCancel() {
+                                return t('sessions.agenda_drag_cancelled');
+                            },
+                        },
+                    }}
+                    onDragStart={({ active }) => setActiveId(active.id)}
+                    onDragCancel={() => setActiveId(null)}
+                    onDragEnd={onDragEnd}
+                >
+                    <ol className="divide-y divide-line">
+                        <SortableContext
+                            items={visibleItems.map((item) => item.id)}
+                            strategy={verticalListSortingStrategy}
+                        >
+                            {visibleItems.map((item) => {
+                                const childCount = childCounts.get(item.id) ?? 0;
+
+                                return (
+                                    <AgendaRow
+                                        key={item.id}
+                                        sessionId={sessionId}
+                                        item={item}
+                                        items={items}
+                                        documents={
+                                            item.category === 'approval-minutes'
+                                                ? (minutesConsideration?.documents ?? documents)
+                                                : documents
+                                        }
+                                        editable={editable}
+                                        sortable={sortable}
+                                        canMove={!isFiltered}
+                                        documented={documented}
+                                        childCount={childCount}
+                                        isCollapsed={collapsedIds.has(item.id)}
+                                        onToggleCollapse={() => toggleSection(item.id)}
+                                        libraryItems={libraryItems}
+                                        mediaMaxKilobytes={mediaMaxKilobytes}
+                                        minutesConsideration={minutesConsideration}
+                                        applyCorrections={applyCorrections}
+                                        onMove={move}
+                                        onView={(document) => setPreview(document)}
+                                    />
+                                );
+                            })}
+                        </SortableContext>
+                    </ol>
+                    <DragOverlay>
+                        {activeItem ? (
+                            <div className="flex items-center gap-3 rounded-[var(--radius-md)] border border-line bg-surface px-4 py-2.5 shadow-[var(--shadow-md)]">
+                                <GripVertical aria-hidden="true" strokeWidth={2} className="size-4 text-ink-faint" />
+                                <span className="text-sm font-medium text-ink">{activeItem.title}</span>
+                            </div>
+                        ) : null}
+                    </DragOverlay>
+                </DndContext>
+            )}
+            {editable && items.length > 1 ? (
+                <div className="border-t border-line bg-surface-alt/40 px-5 py-2 text-xs text-ink-faint">
+                    {isFiltered ? t('sessions.agenda_reorder_disabled_hint') : t('sessions.agenda_reorder_hint')}
+                </div>
+            ) : null}
             <DocumentPreviewDialog
                 open={preview !== null}
                 onOpenChange={(open) => !open && setPreview(null)}
@@ -321,9 +589,15 @@ function AgendaRow({
     item,
     items,
     documents,
+    libraryItems,
+    mediaMaxKilobytes,
     editable,
     sortable,
+    canMove,
     documented,
+    childCount,
+    isCollapsed,
+    onToggleCollapse,
     minutesConsideration,
     applyCorrections,
     onMove,
@@ -333,9 +607,15 @@ function AgendaRow({
     item: AgendaListItem;
     items: AgendaListItem[];
     documents: DocumentOption[];
+    libraryItems: ChamberMediaItem[];
+    mediaMaxKilobytes: number;
     editable: boolean;
     sortable: boolean;
+    canMove: boolean;
     documented: boolean;
+    childCount: number;
+    isCollapsed: boolean;
+    onToggleCollapse: () => void;
     minutesConsideration: MinutesConsideration | null;
     applyCorrections: boolean;
     onMove: (itemId: string, direction: 'up' | 'down') => void;
@@ -343,14 +623,31 @@ function AgendaRow({
 }) {
     const { t } = useTranslations();
     const [bindOpen, setBindOpen] = useState(false);
+    const [attachmentsOpen, setAttachmentsOpen] = useState(false);
+    const itemAttachments = item.attachments ?? [];
     const current = item.status === 'in-progress';
     const canDrag = sortable && item.status !== 'completed' && item.status !== 'in-progress' && item.status !== 'postponed';
     const depth = nestingDepth(item, items);
+    const isGroup = childCount > 0;
     const attachable = editable && isAttachableHeading(item);
     const linked = item.document ?? null;
     const isMinutesHeading = item.category === 'approval-minutes' && !item.document_id && !item.document;
     const hasMinutesChild = items.some((row) => row.parent_id === item.id && Boolean(row.document_id || row.document));
     const isMinutesPacket = item.category === 'approval-minutes' && Boolean(item.document_id || item.document);
+    const needsMinutesPacket = isMinutesHeading && editable && !hasMinutesChild;
+    const hasCalendarAction = Boolean(
+        item.can_second_reading ||
+            item.can_third_reading ||
+            item.can_postpone ||
+            item.can_undo ||
+            item.can_refer ||
+            item.can_edit_referral,
+    );
+    const rowEditableTools =
+        editable &&
+        (attachable ||
+            !['completed', 'in-progress', 'postponed', 'considered'].includes(item.status) ||
+            itemAttachments.length === 0);
     const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
         id: item.id,
         disabled: !canDrag,
@@ -360,8 +657,11 @@ function AgendaRow({
         <li
             ref={setNodeRef}
             className={cn(
-                'flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-2.5 transition-colors duration-[var(--duration-fast)]',
-                current ? 'bg-live-soft' : 'hover:bg-surface-alt',
+                'group relative flex flex-wrap items-start gap-x-3 gap-y-2 px-5 py-3 transition-colors duration-[var(--duration-fast)]',
+                current && 'bg-live-soft',
+                !current && isGroup && 'bg-surface-alt/55 hover:bg-surface-alt',
+                !current && !isGroup && depth > 0 && 'bg-surface-alt/20 hover:bg-surface-alt',
+                !current && !isGroup && depth === 0 && 'hover:bg-surface-alt',
                 isDragging && 'relative z-10 bg-surface opacity-40',
             )}
             style={{
@@ -370,6 +670,14 @@ function AgendaRow({
                 paddingLeft: depth > 0 ? `${1.25 + depth * 1.25}rem` : undefined,
             }}
         >
+            {depth > 0 ? (
+                <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 w-px bg-line"
+                    style={{ left: `${0.75 + depth * 1.15}rem` }}
+                />
+            ) : null}
+
             {sortable ? (
                 <Button
                     ref={canDrag ? setActivatorNodeRef : undefined}
@@ -377,77 +685,175 @@ function AgendaRow({
                     size="icon-sm"
                     variant="ghost"
                     disabled={!canDrag}
-                    className={cn('touch-none text-ink-faint', canDrag && 'cursor-grab active:cursor-grabbing')}
+                    className={cn(
+                        '-ml-1.5 mt-0.5 size-7 touch-none text-ink-faint/50 group-hover:text-ink-muted',
+                        canDrag && 'cursor-grab active:cursor-grabbing',
+                    )}
                     {...(canDrag ? { ...attributes, ...listeners } : {})}
                     aria-label={t('sessions.agenda_drag')}
                 >
                     <GripVertical aria-hidden="true" strokeWidth={2} className="size-4" />
                 </Button>
             ) : null}
-            <span className="w-10 shrink-0 font-mono text-xs text-ink-faint">
-                {item.item_number ?? String(item.position).padStart(2, '0')}
-            </span>
+
+            {isGroup ? (
+                <button
+                    type="button"
+                    onClick={onToggleCollapse}
+                    aria-expanded={!isCollapsed}
+                    className="mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border border-line bg-surface px-1.5 py-0.5 font-mono text-xs font-semibold tabular text-ink transition-colors hover:border-line-strong"
+                >
+                    <ChevronDown
+                        aria-hidden="true"
+                        strokeWidth={2}
+                        className={cn('size-3 text-ink-muted transition-transform', isCollapsed && '-rotate-90')}
+                    />
+                    {item.item_number ?? String(item.position).padStart(2, '0')}
+                </button>
+            ) : (
+                <span className="mt-0.5 inline-flex min-w-9 shrink-0 justify-center rounded-[var(--radius-sm)] border border-line bg-surface-alt px-1.5 py-0.5 font-mono text-xs tabular text-ink-subtle">
+                    {item.item_number ?? String(item.position).padStart(2, '0')}
+                </span>
+            )}
+
             <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2 text-sm font-medium text-ink">{item.title}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                    <p className={cn('text-sm text-ink', isGroup ? 'font-semibold' : 'font-medium')}>{item.title}</p>
+                    {isGroup ? (
+                        <Badge variant="secondary" className="tabular">
+                            {t('sessions.agenda_subitems', { count: childCount })}
+                        </Badge>
+                    ) : null}
+                    {itemAttachments.length > 0 ? (
+                        <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setAttachmentsOpen(true)}
+                            className="h-6 gap-1 px-2 text-2xs"
+                            aria-label={t('sessions.attachments.manage')}
+                        >
+                            <Film aria-hidden="true" strokeWidth={1.85} className="size-3" />
+                            <span className="tabular">{itemAttachments.length}</span>
+                        </Button>
+                    ) : null}
+                </div>
+
                 {item.description ? (
                     <p className="mt-0.5 text-xs whitespace-pre-wrap text-ink-muted">{item.description}</p>
                 ) : null}
-                {isMinutesHeading && editable && !hasMinutesChild ? (
-                    <p className="mt-0.5 text-xs text-ink-muted">{t('sessions.agenda_minutes_missing')}</p>
+
+                {needsMinutesPacket ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => setBindOpen(true)}
+                            className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-warning-line)] bg-warning-soft px-2.5 py-1 text-xs font-medium text-warning transition-all hover:brightness-95"
+                        >
+                            <Paperclip aria-hidden="true" strokeWidth={2} className="size-3.5" />
+                            {t('sessions.agenda_bind_minutes')}
+                        </button>
+                        <span className="text-xs text-ink-subtle">{t('sessions.agenda_minutes_missing')}</span>
+                    </div>
                 ) : null}
             </div>
-            {documented ? (
-                <span className="flex shrink-0 items-center justify-end gap-2 sm:min-w-32">
-                    {linked?.can_preview && linked.preview_url ? (
-                        <Button type="button" size="sm" variant="secondary" onClick={() => onView(linked)}>
-                            <Eye aria-hidden="true" strokeWidth={2} className="size-3.5" />
-                            {t('documents.view')}
-                        </Button>
-                    ) : null}
-                    {linked ? (
+
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 self-center">
+                {documented && linked ? (
+                    <span className="flex shrink-0 items-center gap-1.5">
+                        {linked.can_preview && linked.preview_url ? (
+                            <Button type="button" size="sm" variant="secondary" onClick={() => onView(linked)}>
+                                <Eye aria-hidden="true" strokeWidth={2} className="size-3.5" />
+                                {t('documents.view')}
+                            </Button>
+                        ) : null}
                         <Button variant="secondary" size="sm" asChild>
                             <Link href={`/documents/${linked.slug}`}>
                                 <SquareArrowOutUpRight aria-hidden="true" strokeWidth={2} className="size-3.5" />
                                 {t('sessions.open_document')}
                             </Link>
                         </Button>
-                    ) : null}
-                </span>
-            ) : null}
-            <span className="flex shrink-0 justify-end sm:min-w-24">
+                    </span>
+                ) : null}
+
+                {editable && hasCalendarAction ? <CalendarItemActions sessionId={sessionId} item={item} /> : null}
+
+                {rowEditableTools ? (
+                    <span
+                        className={cn(
+                            'flex items-center gap-0.5 rounded-[var(--radius-md)] border border-line bg-surface p-0.5 shadow-[var(--shadow-xs)] transition-opacity duration-[var(--duration-fast)]',
+                            current
+                                ? 'opacity-100'
+                                : 'opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100',
+                        )}
+                    >
+                        {attachable ? (
+                            <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                onClick={() => setBindOpen(true)}
+                                title={isMinutesHeading ? t('sessions.agenda_bind_minutes') : t('sessions.agenda_bind')}
+                                aria-label={
+                                    isMinutesHeading ? t('sessions.agenda_bind_minutes') : t('sessions.agenda_bind')
+                                }
+                                className="size-7"
+                            >
+                                <Paperclip aria-hidden="true" strokeWidth={2} className="size-3.5" />
+                            </Button>
+                        ) : null}
+                        {itemAttachments.length === 0 ? (
+                            <Button
+                                type="button"
+                                size="icon-sm"
+                                variant="ghost"
+                                onClick={() => setAttachmentsOpen(true)}
+                                title={t('sessions.attachments.manage')}
+                                aria-label={t('sessions.attachments.manage')}
+                                className="size-7"
+                            >
+                                <Film aria-hidden="true" strokeWidth={1.85} className="size-3.5" />
+                            </Button>
+                        ) : null}
+                        <AgendaItemActions
+                            sessionId={sessionId}
+                            item={item}
+                            items={items}
+                            canMove={canMove}
+                            onMove={onMove}
+                        />
+                    </span>
+                ) : null}
+
                 <StatusChip tone={agendaTone(item.status)} size="sm">
                     {agendaStatusLabel(item.status, t)}
                 </StatusChip>
-            </span>
-            {editable ? (
-                <span className="flex shrink-0 items-center justify-end gap-0.5 sm:min-w-25">
-                    {attachable ? (
-                        <Button
-                            type="button"
-                            size="icon-sm"
-                            variant="ghost"
-                            onClick={() => setBindOpen(true)}
-                            aria-label={
-                                isMinutesHeading ? t('sessions.agenda_bind_minutes') : t('sessions.agenda_bind')
-                            }
-                        >
-                            <Paperclip aria-hidden="true" strokeWidth={2} className="size-4" />
-                        </Button>
-                    ) : null}
-                    <CalendarItemActions sessionId={sessionId} item={item} />
-                    <AgendaItemActions sessionId={sessionId} item={item} items={items} onMove={onMove} />
-                    {attachable ? (
-                        <BindDocumentsDialog
-                            sessionId={sessionId}
-                            heading={item}
-                            documents={documents}
-                            minutesConsideration={isMinutesHeading ? minutesConsideration : null}
-                            open={bindOpen}
-                            onOpenChange={setBindOpen}
-                        />
-                    ) : null}
-                </span>
+            </div>
+
+            <AgendaAttachmentsDialog
+                sessionId={sessionId}
+                agendaItemId={item.id}
+                agendaItemTitle={item.title}
+                agendaItemCategory={item.category}
+                attachments={itemAttachments}
+                libraryItems={libraryItems}
+                editable={editable}
+                open={attachmentsOpen}
+                onOpenChange={setAttachmentsOpen}
+                maxKilobytes={mediaMaxKilobytes}
+            />
+
+            {attachable ? (
+                <BindDocumentsDialog
+                    sessionId={sessionId}
+                    heading={item}
+                    documents={documents}
+                    minutesConsideration={isMinutesHeading ? minutesConsideration : null}
+                    open={bindOpen}
+                    onOpenChange={setBindOpen}
+                />
             ) : null}
+
             {applyCorrections && isMinutesPacket ? (
                 <div className="basis-full pt-2">
                     <MinutesCorrectionsPanel
@@ -469,12 +875,14 @@ export function AgendaItemActions({
     item,
     items,
     locked = false,
+    canMove = true,
     onMove,
 }: {
     sessionId: string;
     item: AgendaListItem;
     items: AgendaListItem[];
     locked?: boolean;
+    canMove?: boolean;
     onMove?: (itemId: string, direction: 'up' | 'down') => void;
 }) {
     const { t } = useTranslations();
@@ -487,8 +895,8 @@ export function AgendaItemActions({
     }
 
     const index = items.findIndex((row) => row.id === item.id);
-    const canMoveUp = index > 0;
-    const canMoveDown = index >= 0 && index < items.length - 1;
+    const canMoveUp = canMove && index > 0;
+    const canMoveDown = canMove && index >= 0 && index < items.length - 1;
 
     function reorder(direction: 'up' | 'down') {
         if (onMove) {

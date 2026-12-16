@@ -1,4 +1,5 @@
 import { CalendarDocket, CalendarItemActions } from '@/components/session/CalendarDocket';
+import { ConsoleHallAttachmentPanel } from '@/components/session/ConsoleHallAttachmentPanel';
 import { FloorRecognitionDock } from '@/components/session/FloorRecognitionDock';
 import { MinutesCorrectionsPanel } from '@/components/session/MinutesCorrectionsPanel';
 import { OrderOfBusiness } from '@/components/session/OrderOfBusiness';
@@ -98,7 +99,9 @@ export default function SecretariatFloor({
 
     const projectedPackItem = useMemo(() => {
         if (
-            (hall_display.stage !== 'document' && hall_display.stage !== 'report') ||
+            (hall_display.stage !== 'document' &&
+                hall_display.stage !== 'report' &&
+                hall_display.stage !== 'attachment') ||
             !hall_display.agenda_item_id
         ) {
             return null;
@@ -235,6 +238,14 @@ export default function SecretariatFloor({
                                 expectedBallots={present}
                                 t={t}
                                 advanceBlockedReason={advance_blocked_reason}
+                            />
+
+                            <ConsoleHallAttachmentPanel
+                                sessionId={session.id}
+                                currentPackItem={currentPackItem}
+                                projectedPackItem={projectedPackItem}
+                                hallDisplay={hall_display}
+                                canControlHall={Boolean(can.control_hall_display)}
                             />
 
                             <CalendarDocket sessionId={session.id} items={calendar_docket} t={t} committees={committees} />

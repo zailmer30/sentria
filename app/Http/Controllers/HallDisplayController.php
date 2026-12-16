@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AgendaItemAttachment;
 use App\Models\LegislativeSession;
 use App\Services\Sessions\HallDisplayService;
 use Illuminate\Http\JsonResponse;
@@ -97,5 +98,49 @@ class HallDisplayController extends Controller
         }
 
         return response()->json(['view' => $view]);
+    }
+
+    public function showAttachment(Request $request, LegislativeSession $session): RedirectResponse
+    {
+        $this->authorize('controlHallDisplay', $session);
+
+        $validated = $request->validate([
+            'agenda_item_id' => ['required', 'ulid', 'exists:agenda_items,id'],
+            'attachment_id' => ['required', 'ulid', 'exists:agenda_item_attachments,id'],
+        ]);
+
+        $agendaItem = $this->agendaItemForSession($session, $validated['agenda_item_id']);
+        $attachment = AgendaItemAttachment::query()
+            ->where('agenda_item_id', $agendaItem->getKey())
+            ->find($validated['attachment_id']);
+
+        abort_unless($attachment instanceof AgendaItemAttachment, 404);
+
+        try {
+            $this->hall->showAttachment($session, $agendaItem, $attachment, $this->requireUser($request));
+        } catch (InvalidArgumentException $exception) {
+            return back()->with('error', $exception->getMessage());
+        }
+
+        return back()->with('success', 'sessions.hall.attachment_projected');
+    }
+
+    public function updateMediaControl(Request $request, LegislativeSession $session): JsonResponse
+    {
+        $this->authorize('controlHallDisplay', $session);
+
+        $validated = $request->validate([
+            'playing' => ['sometimes', 'boolean'],
+            'position_seconds' => ['sometimes', 'numeric', 'min:0', 'max:86400'],
+            'muted' => ['sometimes', 'boolean'],
+        ]);
+
+        try {
+            $media = $this->hall->updateMediaControl($session, $validated);
+        } catch (InvalidArgumentException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
+        }
+
+        return response()->json(['media' => $media]);
     }
 }

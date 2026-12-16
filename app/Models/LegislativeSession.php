@@ -55,7 +55,9 @@ use Spatie\ModelStates\HasStates;
  * @property string|null $secretariat_minutes
  * @property string $hall_display_stage
  * @property string|null $hall_display_agenda_item_id
+ * @property string|null $hall_display_attachment_id
  * @property array<string, mixed>|null $hall_display_view
+ * @property array<string, mixed>|null $hall_display_media_state
  */
 #[Table('sessions')]
 #[UseFactory(LegislativeSessionFactory::class)]
@@ -94,6 +96,7 @@ class LegislativeSession extends Model implements Auditable
             'quorum_required' => 'integer',
             'legislative_year' => 'integer',
             'hall_display_view' => 'array',
+            'hall_display_media_state' => 'array',
             'recording_enabled' => 'boolean',
             'defer_heading_votes' => 'boolean',
             'capture_mode' => ChamberFeed::class,
@@ -210,6 +213,12 @@ class LegislativeSession extends Model implements Auditable
         return $this->belongsTo(AgendaItem::class, 'hall_display_agenda_item_id');
     }
 
+    /** @return BelongsTo<AgendaItemAttachment, $this> */
+    public function hallDisplayAttachment(): BelongsTo
+    {
+        return $this->belongsTo(AgendaItemAttachment::class, 'hall_display_attachment_id');
+    }
+
     /**
      * What the hall board should show. Reads raw attributes so a missing
      * migration cannot trip Model::shouldBeStrict() on the floor pages.
@@ -217,18 +226,20 @@ class LegislativeSession extends Model implements Auditable
      * @return array{
      *     stage: string,
      *     agenda_item_id: string|null,
-     *     view: array{zoom: float, page: int, relative_x: float, relative_y: float}|null
+     *     attachment_id: string|null,
+     *     view: array{zoom: float, page: int, relative_x: float, relative_y: float}|null,
+     *     media: array{playing: bool, position_seconds: float, updated_at: string, muted: bool}|null
      * }
      */
     public function hallDisplayState(): array
     {
         $attrs = $this->getAttributes();
         $rawStage = $attrs['hall_display_stage'] ?? 'item';
-        $stage = in_array($rawStage, ['document', 'report', 'results'], true) ? $rawStage : 'item';
+        $stage = in_array($rawStage, ['document', 'report', 'results', 'attachment'], true) ? $rawStage : 'item';
 
         $view = null;
 
-        if ($stage === 'document' && array_key_exists('hall_display_view', $attrs) && $attrs['hall_display_view'] !== null) {
+        if (in_array($stage, ['document', 'attachment'], true) && array_key_exists('hall_display_view', $attrs) && $attrs['hall_display_view'] !== null) {
             $raw = $attrs['hall_display_view'];
 
             if (is_string($raw)) {
@@ -246,12 +257,38 @@ class LegislativeSession extends Model implements Auditable
             }
         }
 
+        $media = null;
+
+        if ($stage === 'attachment' && array_key_exists('hall_display_media_state', $attrs) && $attrs['hall_display_media_state'] !== null) {
+            $rawMedia = $attrs['hall_display_media_state'];
+
+            if (is_string($rawMedia)) {
+                $decoded = json_decode($rawMedia, true);
+                $rawMedia = is_array($decoded) ? $decoded : null;
+            }
+
+            if (is_array($rawMedia)) {
+                $media = [
+                    'playing' => (bool) ($rawMedia['playing'] ?? false),
+                    'position_seconds' => max(0.0, (float) ($rawMedia['position_seconds'] ?? 0.0)),
+                    'updated_at' => is_string($rawMedia['updated_at'] ?? null)
+                        ? $rawMedia['updated_at']
+                        : now()->toIso8601String(),
+                    'muted' => (bool) ($rawMedia['muted'] ?? false),
+                ];
+            }
+        }
+
         return [
             'stage' => $stage,
-            'agenda_item_id' => in_array($stage, ['document', 'report', 'results'], true)
+            'agenda_item_id' => in_array($stage, ['document', 'report', 'results', 'attachment'], true)
                 ? ($attrs['hall_display_agenda_item_id'] ?? null)
                 : null,
+            'attachment_id' => $stage === 'attachment'
+                ? ($attrs['hall_display_attachment_id'] ?? null)
+                : null,
             'view' => $view,
+            'media' => $media,
         ];
     }
 

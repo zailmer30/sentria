@@ -10,14 +10,15 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Field, fieldAria } from '@/components/ui/field';
 import { Input, Textarea } from '@/components/ui/input';
+import { Notice } from '@/components/ui/notice';
 import { SimpleSelect } from '@/components/ui/select';
 import AppLayout from '@/layouts/AppLayout';
 import { EMPTY_VALUE } from '@/lib/format';
 import { useTranslations } from '@/lib/i18n';
-import { cn } from '@/lib/utils';
+import { extractYearFromDate, getLegislationDateWarnings } from '@/lib/legislationFilename';
 import { Link, useForm } from '@inertiajs/react';
 import { Scale } from 'lucide-react';
-import { FormEvent } from 'react';
+import { FormEvent, useState } from 'react';
 
 /**
  * Recording a resolution cites a source document and gives the measure its
@@ -52,14 +53,13 @@ const STATUSES = ['draft', 'pending', 'adopted', 'withdrawn'] as const;
 
 const CATEGORIES = ['commendation', 'authorization', 'request', 'policy', 'appropriation'] as const;
 
-const autoFieldClass = 'cursor-default bg-surface-alt text-ink-muted focus-visible:ring-0';
-
 export default function ResolutionsForm({ resolution, documents, nextNumber, seriesYear }: Props) {
     const { t } = useTranslations();
     const isEdit = resolution !== null;
-    const numberHint = isEdit ? t('legislation.number_hint_resolution') : t('legislation.number_auto_hint');
-    const yearHint = isEdit ? t('legislation.year_hint_resolution') : t('legislation.year_auto_hint');
+    const numberHint = isEdit ? t('legislation.number_hint_resolution') : t('legislation.resolution_number_auto_hint');
+    const yearHint = t('legislation.year_hint_resolution');
     const pageTitle = isEdit ? t('legislation.edit_resolution') : t('legislation.create_resolution');
+    const [yearEditedManually, setYearEditedManually] = useState(isEdit);
 
     const form = useForm({
         document_id: resolution?.document_id ?? documents[0]?.id ?? '',
@@ -189,9 +189,8 @@ export default function ResolutionsForm({ resolution, documents, nextNumber, ser
                                                 value={form.data.resolution_number}
                                                 onChange={(event) => form.setData('resolution_number', event.target.value)}
                                                 required={isEdit}
-                                                readOnly={!isEdit}
                                                 autoComplete="off"
-                                                className={cn('font-mono', !isEdit && autoFieldClass)}
+                                                className="font-mono"
                                                 placeholder={t('legislation.number_placeholder')}
                                             />
                                         </Field>
@@ -200,7 +199,7 @@ export default function ResolutionsForm({ resolution, documents, nextNumber, ser
                                             label={t('legislation.year')}
                                             hint={yearHint}
                                             error={form.errors.series_year}
-                                            required={isEdit}
+                                            required
                                         >
                                             <Input
                                                 {...fieldAria('series_year', {
@@ -211,10 +210,11 @@ export default function ResolutionsForm({ resolution, documents, nextNumber, ser
                                                 min={1900}
                                                 max={2100}
                                                 value={form.data.series_year}
-                                                onChange={(event) => form.setData('series_year', Number(event.target.value))}
-                                                required={isEdit}
-                                                readOnly={!isEdit}
-                                                className={cn(!isEdit && autoFieldClass)}
+                                                onChange={(event) => {
+                                                    setYearEditedManually(true);
+                                                    form.setData('series_year', Number(event.target.value));
+                                                }}
+                                                required
                                             />
                                         </Field>
                                     </div>
@@ -313,7 +313,18 @@ export default function ResolutionsForm({ resolution, documents, nextNumber, ser
                                                 })}
                                                 type="date"
                                                 value={form.data.adopted_on}
-                                                onChange={(event) => form.setData('adopted_on', event.target.value)}
+                                                onChange={(event) => {
+                                                    const value = event.target.value;
+                                                    form.setData('adopted_on', value);
+
+                                                    if (!isEdit && !yearEditedManually) {
+                                                        const year = extractYearFromDate(value);
+
+                                                        if (year !== null) {
+                                                            form.setData('series_year', year);
+                                                        }
+                                                    }
+                                                }}
                                             />
                                         </Field>
                                         <Field
@@ -333,6 +344,15 @@ export default function ResolutionsForm({ resolution, documents, nextNumber, ser
                                             />
                                         </Field>
                                     </div>
+                                    {getLegislationDateWarnings({
+                                        seriesYear: form.data.series_year,
+                                        primaryDate: form.data.adopted_on,
+                                        effectivityDate: form.data.effectivity_date,
+                                    }).map((warning) => (
+                                        <Notice key={warning} tone="caution" compact>
+                                            {t(`legislation.warning_${warning}`)}
+                                        </Notice>
+                                    ))}
                                 </MeasureSection>
 
                                 <MeasureSection
@@ -373,6 +393,15 @@ export default function ResolutionsForm({ resolution, documents, nextNumber, ser
                                             />
                                         </Field>
                                     </div>
+                                    {getLegislationDateWarnings({
+                                        seriesYear: form.data.series_year,
+                                        primaryDate: form.data.adopted_on,
+                                        effectivityDate: form.data.effectivity_date,
+                                    }).map((warning) => (
+                                        <Notice key={warning} tone="caution" compact>
+                                            {t(`legislation.warning_${warning}`)}
+                                        </Notice>
+                                    ))}
                                 </MeasureSection>
 
                                 <MeasureActions

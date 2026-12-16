@@ -18,7 +18,13 @@ export type MinutesAgendaItemRef = {
 
 type BulletItem = {
     text: string;
-    children: string[];
+    children: BulletItem[];
+};
+
+type OrderedItem = {
+    number: string;
+    text: string;
+    children: BulletItem[];
 };
 
 const DISCUSSION_PREFIX = 'Discussion (AI-suggested):';
@@ -30,7 +36,7 @@ type Block =
     | { type: 'hr' }
     | { type: 'blockquote'; lines: string[] }
     | { type: 'ul'; items: BulletItem[]; section?: string }
-    | { type: 'ol'; items: string[] }
+    | { type: 'ol'; items: OrderedItem[]; section?: string }
     | { type: 'paragraph'; text: string };
 
 function slugifyHeading(text: string): string {
@@ -144,7 +150,7 @@ function parseMarkdownBlocks(content: string): { blocks: Block[]; headings: Minu
                 if (indentedMatch?.[1]) {
                     const lastItem = items[items.length - 1];
                     if (lastItem) {
-                        lastItem.children.push(indentedMatch[1].trim());
+                        lastItem.children.push({ text: indentedMatch[1].trim(), children: [] });
                     } else {
                         items.push({ text: indentedMatch[1].trim(), children: [] });
                     }
@@ -167,20 +173,47 @@ function parseMarkdownBlocks(content: string): { blocks: Block[]; headings: Minu
         }
 
         if (/^\d+\.\s+/.test(trimmed)) {
-            const items: string[] = [];
+            const items: OrderedItem[] = [];
+            let baseChildIndent: number | null = null;
 
             while (index < lines.length) {
-                const current = (lines[index] ?? '').trim();
-                const match = current.match(/^\d+\.\s+(.+)$/);
-                if (!match?.[1]) {
+                const rawLine = lines[index] ?? '';
+                const indentedMatch = rawLine.match(/^(\s+)[-*]\s+(.+)$/);
+
+                if (indentedMatch?.[1] && indentedMatch[2]) {
+                    const indentLen = indentedMatch[1].length;
+                    const childText = indentedMatch[2].trim();
+                    const lastTop = items[items.length - 1];
+
+                    if (lastTop) {
+                        if (baseChildIndent === null) {
+                            baseChildIndent = indentLen;
+                        }
+
+                        const lastChild = lastTop.children[lastTop.children.length - 1];
+                        if (indentLen > baseChildIndent && lastChild) {
+                            lastChild.children.push({ text: childText, children: [] });
+                        } else {
+                            lastTop.children.push({ text: childText, children: [] });
+                        }
+                    }
+
+                    index += 1;
+                    continue;
+                }
+
+                const match = rawLine.trim().match(/^(\d+)\.\s+(.+)$/);
+                if (!match?.[1] || !match[2]) {
                     break;
                 }
-                items.push(match[1].trim());
+
+                baseChildIndent = null;
+                items.push({ number: match[1], text: match[2].trim(), children: [] });
                 index += 1;
             }
 
             if (items.length > 0) {
-                blocks.push({ type: 'ol', items });
+                blocks.push({ type: 'ol', items, section: currentSection });
             }
             continue;
         }
@@ -306,14 +339,42 @@ function tryParseAttendanceList(items: BulletItem[]): AttendanceEntry[] | null {
 }
 
 function matchAgendaItem(lineText: string, agendaItems: MinutesAgendaItemRef[]): MinutesAgendaItemRef | undefined {
+    const clean = lineText.replace(/:\s*$/, '').trim();
+
     for (const item of agendaItems) {
         const number = item.item_number?.trim();
-        if (number && lineText.endsWith(`${number}. ${item.title}`)) {
+        if (number && (clean.endsWith(`${number}. ${item.title}`) || clean === `${number} ${item.title}`)) {
             return item;
         }
     }
 
-    return agendaItems.find((item) => lineText.endsWith(item.title));
+    return agendaItems.find((item) => clean.endsWith(item.title));
+}
+
+function tryParseGroupedAttendance(
+    items: BulletItem[],
+    section?: string,
+): Array<{ name: string; role: string }> | null {
+    if ((section ?? '').trim().toLowerCase() !== 'attendance' || items.length === 0) {
+        return null;
+    }
+
+    const parsed: Array<{ name: string; role: string }> = [];
+
+    for (const item of items) {
+        if (item.children.length > 0) {
+            return null;
+        }
+
+        const parts = item.text.split(/\s+[—–]\s+/);
+        if (parts.length !== 2 || !parts[0]?.trim() || !parts[1]?.trim()) {
+            return null;
+        }
+
+        parsed.push({ name: parts[0].trim(), role: parts[1].trim() });
+    }
+
+    return parsed;
 }
 
 function attendanceVariant(status: string): 'success' | 'warning' | 'secondary' {
@@ -362,6 +423,102 @@ export function MinutesDocumentRenderer({
     const { t } = useTranslations();
     const { blocks } = parseMarkdownBlocks(content);
     const normalizedBanner = aiBanner ? normalizeText(aiBanner) : null;
+
+    function renderAgendaBadgeAndButton(matchedAgenda: MinutesAgendaItemRef | undefined) {
+        if (!matchedAgenda) {
+            return null;
+        }
+
+        const isStale = Boolean(staleAgendaIds?.has(matchedAgenda.id));
+        const hasSpeech = Boolean(agendaIdsWithSpeech?.has(matchedAgenda.id));
+        const canRegen = Boolean(canRegenerateSummary && hasSpeech && onRegenerateAgendaSummary);
+        const isRegenerating = regeneratingAgendaId === matchedAgenda.id;
+
+        if (!isStale && !canRegen) {
+            return null;
+        }
+
+        return (
+            <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5">
+                {isStale ? (
+                    <Badge variant="warning">{t('minutes.transcript_edited_badge')}</Badge>
+                ) : null}
+                {canRegen ? (
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={regeneratingAgendaId !== null}
+                        onClick={() => onRegenerateAgendaSummary?.(matchedAgenda.id)}
+                        className="h-6 px-2 text-xs text-ink-muted hover:text-ink"
+                    >
+                        <RefreshCw
+                            aria-hidden="true"
+                            className={cn('size-3', isRegenerating && 'animate-spin')}
+                        />
+                        {isRegenerating ? t('minutes.regenerating_summary') : t('minutes.regenerate_agenda_summary')}
+                    </Button>
+                ) : null}
+            </span>
+        );
+    }
+
+    function renderNestedChildren(children: BulletItem[], isProceedings: boolean) {
+        if (children.length === 0) {
+            return null;
+        }
+
+        const discussionChildren = children.filter((child) => child.text.startsWith(DISCUSSION_PREFIX));
+        const otherChildren = children.filter((child) => !child.text.startsWith(DISCUSSION_PREFIX));
+
+        return (
+            <>
+                {discussionChildren.map((child, childIdx) => {
+                    const summaryBody = child.text.slice(DISCUSSION_PREFIX.length).trim();
+
+                    return (
+                        <div
+                            key={`disc-${childIdx}`}
+                            className="rounded-[var(--radius-md)] border border-[var(--color-machine-line)] bg-[var(--color-machine-soft)] px-3.5 py-2.5 text-sm leading-relaxed text-ink"
+                        >
+                            <div className="mb-1 flex items-center gap-1.5 font-mono text-2xs font-medium tracking-[0.04em] text-[var(--color-machine-ink)] uppercase">
+                                <Sparkles aria-hidden="true" className="size-3" strokeWidth={1.75} />
+                                <span>{t('minutes.discussion_summary_label')}</span>
+                            </div>
+                            <p className="text-sm leading-relaxed text-ink">{renderInline(summaryBody)}</p>
+                        </div>
+                    );
+                })}
+
+                {otherChildren.length > 0 ? (
+                    <ul className="list-disc space-y-2 pl-5 text-xs leading-relaxed text-ink-muted">
+                        {otherChildren.map((child, childIdx) => {
+                            const isSubItem = /^\d+\.\d+\b/.test(child.text);
+                            const matchedSubAgenda =
+                                isProceedings && isSubItem && agendaItems.length > 0
+                                    ? matchAgendaItem(child.text, agendaItems)
+                                    : undefined;
+
+                            return (
+                                <li
+                                    key={`child-${childIdx}`}
+                                    className={cn('space-y-1.5', isSubItem && 'list-none -ml-5 text-sm text-ink')}
+                                >
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                        <span className={cn(isSubItem && 'font-medium text-ink')}>
+                                            {renderInline(child.text)}
+                                        </span>
+                                        {renderAgendaBadgeAndButton(matchedSubAgenda)}
+                                    </div>
+                                    {renderNestedChildren(child.children, isProceedings)}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                ) : null}
+            </>
+        );
+    }
 
     return (
         <article className={cn('text-base leading-7 text-ink', className)}>
@@ -468,6 +625,26 @@ export function MinutesDocumentRenderer({
                         );
                     }
 
+                    const groupedAttendance = tryParseGroupedAttendance(block.items, block.section);
+                    if (groupedAttendance) {
+                        return (
+                            <ul
+                                key={index}
+                                className="my-2 divide-y divide-line rounded-[var(--radius-md)] border border-line bg-surface-alt/40"
+                            >
+                                {groupedAttendance.map((entry, itemIdx) => (
+                                    <li
+                                        key={itemIdx}
+                                        className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm"
+                                    >
+                                        <span className="font-medium text-ink">{entry.name}</span>
+                                        <span className="text-xs text-ink-muted">{entry.role}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        );
+                    }
+
                     const isProceedings = (block.section ?? '').trim().toLowerCase() === 'proceedings';
 
                     return (
@@ -476,19 +653,6 @@ export function MinutesDocumentRenderer({
                                 const matchedAgenda = isProceedings && agendaItems.length > 0
                                     ? matchAgendaItem(item.text, agendaItems)
                                     : undefined;
-                                const isStale = matchedAgenda ? Boolean(staleAgendaIds?.has(matchedAgenda.id)) : false;
-                                const hasSpeech = matchedAgenda ? Boolean(agendaIdsWithSpeech?.has(matchedAgenda.id)) : false;
-                                const canRegen = Boolean(
-                                    matchedAgenda && canRegenerateSummary && hasSpeech && onRegenerateAgendaSummary,
-                                );
-                                const isRegenerating = Boolean(matchedAgenda && regeneratingAgendaId === matchedAgenda.id);
-
-                                const discussionChildren = item.children.filter((child) =>
-                                    child.startsWith(DISCUSSION_PREFIX),
-                                );
-                                const otherChildren = item.children.filter(
-                                    (child) => !child.startsWith(DISCUSSION_PREFIX),
-                                );
 
                                 return (
                                     <li key={itemIdx} className="space-y-2">
@@ -496,61 +660,9 @@ export function MinutesDocumentRenderer({
                                             <span className={cn(isProceedings && 'font-medium text-ink')}>
                                                 {renderInline(item.text)}
                                             </span>
-                                            {isStale || canRegen ? (
-                                                <span className="inline-flex shrink-0 flex-wrap items-center gap-1.5">
-                                                    {isStale ? (
-                                                        <Badge variant="warning">
-                                                            {t('minutes.transcript_edited_badge')}
-                                                        </Badge>
-                                                    ) : null}
-                                                    {canRegen && matchedAgenda ? (
-                                                        <Button
-                                                            type="button"
-                                                            size="sm"
-                                                            variant="ghost"
-                                                            disabled={regeneratingAgendaId !== null}
-                                                            onClick={() => onRegenerateAgendaSummary?.(matchedAgenda.id)}
-                                                            className="h-6 px-2 text-xs text-ink-muted hover:text-ink"
-                                                        >
-                                                            <RefreshCw
-                                                                aria-hidden="true"
-                                                                className={cn('size-3', isRegenerating && 'animate-spin')}
-                                                            />
-                                                            {isRegenerating
-                                                                ? t('minutes.regenerating_summary')
-                                                                : t('minutes.regenerate_agenda_summary')}
-                                                        </Button>
-                                                    ) : null}
-                                                </span>
-                                            ) : null}
+                                            {renderAgendaBadgeAndButton(matchedAgenda)}
                                         </div>
-
-                                        {discussionChildren.map((child, childIdx) => {
-                                            const summaryBody = child.slice(DISCUSSION_PREFIX.length).trim();
-
-                                            return (
-                                                <div
-                                                    key={childIdx}
-                                                    className="rounded-[var(--radius-md)] border border-[var(--color-machine-line)] bg-[var(--color-machine-soft)] px-3.5 py-2.5 text-sm leading-relaxed text-ink"
-                                                >
-                                                    <div className="mb-1 flex items-center gap-1.5 font-mono text-2xs font-medium tracking-[0.04em] text-[var(--color-machine-ink)] uppercase">
-                                                        <Sparkles aria-hidden="true" className="size-3" strokeWidth={1.75} />
-                                                        <span>{t('minutes.discussion_summary_label')}</span>
-                                                    </div>
-                                                    <p className="text-sm leading-relaxed text-ink">
-                                                        {renderInline(summaryBody)}
-                                                    </p>
-                                                </div>
-                                            );
-                                        })}
-
-                                        {otherChildren.length > 0 ? (
-                                            <ul className="list-disc space-y-1 pl-5 text-xs leading-relaxed text-ink-muted">
-                                                {otherChildren.map((child, childIdx) => (
-                                                    <li key={childIdx}>{renderInline(child)}</li>
-                                                ))}
-                                            </ul>
-                                        ) : null}
+                                        {renderNestedChildren(item.children, isProceedings)}
                                     </li>
                                 );
                             })}
@@ -559,11 +671,33 @@ export function MinutesDocumentRenderer({
                 }
 
                 if (block.type === 'ol') {
+                    const isProceedings = (block.section ?? '').trim().toLowerCase() === 'proceedings';
+
                     return (
-                        <ol key={index} className="my-3 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-ink">
-                            {block.items.map((item, itemIdx) => (
-                                <li key={itemIdx}>{renderInline(item)}</li>
-                            ))}
+                        <ol key={index} className="my-3 space-y-3 pl-1 text-sm leading-relaxed text-ink">
+                            {block.items.map((item, itemIdx) => {
+                                const matchedAgenda =
+                                    isProceedings && agendaItems.length > 0
+                                        ? matchAgendaItem(`${item.number}. ${item.text}`, agendaItems)
+                                        : undefined;
+
+                                return (
+                                    <li key={itemIdx} className="space-y-2">
+                                        <div className="flex flex-wrap items-start justify-between gap-2">
+                                            <span className={cn(isProceedings && 'font-medium text-ink')}>
+                                                <span className="mr-1.5 font-semibold tabular-nums">{item.number}.</span>
+                                                {renderInline(item.text)}
+                                            </span>
+                                            {renderAgendaBadgeAndButton(matchedAgenda)}
+                                        </div>
+                                        {item.children.length > 0 ? (
+                                            <div className="pl-5">
+                                                {renderNestedChildren(item.children, isProceedings)}
+                                            </div>
+                                        ) : null}
+                                    </li>
+                                );
+                            })}
                         </ol>
                     );
                 }

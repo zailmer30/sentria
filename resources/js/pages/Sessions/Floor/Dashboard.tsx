@@ -1,6 +1,7 @@
 import type { HallDocumentView } from '@/components/documents/DocumentPdfViewer';
 import { CommitteeReportBody, type CommitteeReportDetail } from '@/components/documents/CommitteeReportBody';
 import { BrandMark } from '@/components/branding/BrandMark';
+import { ChamberAttachment } from '@/components/session/ChamberAttachment';
 import { ChamberDocument } from '@/components/session/ChamberDocument';
 import { ChamberReport } from '@/components/session/ChamberReport';
 import { FloorRecognitionDock } from '@/components/session/FloorRecognitionDock';
@@ -12,6 +13,7 @@ import { useOnlineStatus } from '@/hooks/useOnlineStatus';
 import { useSessionEcho } from '@/hooks/useSessionEcho';
 import SessionLayout from '@/layouts/SessionLayout';
 import { useTranslations } from '@/lib/i18n';
+import type { HallMediaState } from '@/lib/mediaAttachments';
 import { sessionDisplayTitle, withHonorific } from '@/lib/sessionFloor';
 import { cn } from '@/lib/utils';
 import type { PageProps } from '@/types';
@@ -64,16 +66,31 @@ const HALL_ECHO_PROPS = [
 /** How long the room sits still before the projector controls withdraw. */
 const IDLE_MS = 4000;
 
-type HallStage = 'item' | 'document' | 'report' | 'results';
+type HallStage = 'item' | 'document' | 'report' | 'results' | 'attachment';
 
-type Stage = 'vote' | 'document' | 'report' | 'item' | 'recess';
+type Stage = 'vote' | 'document' | 'report' | 'attachment' | 'item' | 'recess';
 
 function parseHallStage(value: unknown): HallStage {
-    if (value === 'document' || value === 'report' || value === 'results') {
+    if (value === 'document' || value === 'report' || value === 'results' || value === 'attachment') {
         return value;
     }
 
     return 'item';
+}
+
+function parseHallMedia(value: unknown): HallMediaState | null {
+    if (typeof value !== 'object' || value === null) {
+        return null;
+    }
+
+    const record = value as Record<string, unknown>;
+
+    return {
+        playing: Boolean(record.playing),
+        position_seconds: typeof record.position_seconds === 'number' ? Math.max(0, record.position_seconds) : 0,
+        updated_at: typeof record.updated_at === 'string' ? record.updated_at : new Date().toISOString(),
+        muted: Boolean(record.muted),
+    };
 }
 
 function parseHallView(value: unknown): HallDocumentView | null {
@@ -133,6 +150,7 @@ export default function DashboardFloor({
     const [liveVoting, setLiveVoting] = useState(voting);
     const [liveRecognition, setLiveRecognition] = useState(recognition);
     const [documentView, setDocumentView] = useState<HallDocumentView | null>(() => hall_display.view ?? null);
+    const [mediaState, setMediaState] = useState<HallMediaState | null>(() => hall_display.media ?? null);
 
     useEffect(() => {
         setLiveHall(hall_display);
@@ -148,25 +166,37 @@ export default function DashboardFloor({
 
     useEffect(() => {
         setDocumentView(liveHall.view ?? null);
-    }, [liveHall.view, liveHall.stage, liveHall.agenda_item_id]);
+        setMediaState(liveHall.media ?? null);
+    }, [liveHall.view, liveHall.media, liveHall.stage, liveHall.agenda_item_id, liveHall.attachment_id]);
 
     const onHallDisplay = useCallback((payload: Record<string, unknown>) => {
         const stage = parseHallStage(payload.stage);
         const agendaItemId = typeof payload.agenda_item_id === 'string' ? payload.agenda_item_id : null;
+        const attachmentId = typeof payload.attachment_id === 'string' ? payload.attachment_id : null;
         const view = parseHallView(payload.view);
+        const media = parseHallMedia(payload.media);
 
         setLiveHall({
             stage,
             agenda_item_id: stage === 'item' ? null : agendaItemId,
-            view: stage === 'document' ? view : null,
+            attachment_id: stage === 'attachment' ? attachmentId : null,
+            view: stage === 'document' || stage === 'attachment' ? view : null,
+            media: stage === 'attachment' ? media : null,
         });
-        setDocumentView(stage === 'document' ? view : null);
+        setDocumentView(stage === 'document' || stage === 'attachment' ? view : null);
+        setMediaState(stage === 'attachment' ? media : null);
     }, []);
 
     const onHallDisplayView = useCallback((payload: Record<string, unknown>) => {
         const view = parseHallView(payload.view);
         setDocumentView(view);
         setLiveHall((current) => ({ ...current, view }));
+    }, []);
+
+    const onHallDisplayMedia = useCallback((payload: Record<string, unknown>) => {
+        const media = parseHallMedia(payload.media);
+        setMediaState(media);
+        setLiveHall((current) => ({ ...current, media }));
     }, []);
 
     const onVotingOpened = useCallback((payload: Record<string, unknown>) => {
@@ -200,6 +230,7 @@ export default function DashboardFloor({
     useSessionEcho(session.id, HALL_ECHO_PROPS, {
         onHallDisplay,
         onHallDisplayView,
+        onHallDisplayMedia,
         onVotingOpened,
         onVotingClosed,
         onVoteCast,
@@ -213,13 +244,21 @@ export default function DashboardFloor({
     const present = attendance.filter((row) => row.status === 'present' || row.status === 'late');
 
     const projectedId =
-        liveHall.stage === 'document' || liveHall.stage === 'report'
+        liveHall.stage === 'document' || liveHall.stage === 'report' || liveHall.stage === 'attachment'
             ? (liveHall.agenda_item_id ?? current_item?.id ?? null)
             : null;
     const packItem =
         (projectedId ? reading_pack.find((row) => row.id === projectedId) : null) ??
         reading_pack.find((row) => row.id === current_item?.id) ??
         null;
+    const projectedAttachment =
+        liveHall.stage === 'attachment' && liveHall.attachment_id
+            ? (packItem?.attachments?.find((att) => att.id === liveHall.attachment_id) ??
+                  reading_pack
+                      .flatMap((row) => row.attachments ?? [])
+                      .find((att) => att.id === liveHall.attachment_id) ??
+                  null)
+            : null;
 
     const previous = liveVoting.previous ?? voting.previous ?? null;
     const showingResult = !liveVoting.open && liveHall.stage === 'results' && previous !== null;
@@ -230,11 +269,13 @@ export default function DashboardFloor({
             ? 'vote'
             : recessed
               ? 'recess'
-              : liveHall.stage === 'document' && packItem?.document
-                ? 'document'
-                : liveHall.stage === 'report' && packItem?.committee_report
-                  ? 'report'
-                  : 'item';
+              : liveHall.stage === 'attachment' && projectedAttachment
+                ? 'attachment'
+                : liveHall.stage === 'document' && packItem?.document
+                  ? 'document'
+                  : liveHall.stage === 'report' && packItem?.committee_report
+                    ? 'report'
+                    : 'item';
 
     const convening = stage === 'item' && current_item === null;
 
@@ -304,6 +345,24 @@ export default function DashboardFloor({
                             />
                         ) : convening ? (
                             <ConveningCard hero={conveningHero(session, t)} organization={organization} controls={controls} />
+                        ) : stage === 'attachment' && projectedAttachment ? (
+                            <div className="relative flex min-h-[24rem] min-w-0 flex-1 flex-col p-3 lg:min-h-0">
+                                <ChamberAttachment
+                                    attachment={projectedAttachment}
+                                    itemNumber={packItem?.item_number ?? current_item?.item_number ?? null}
+                                    itemTitle={packItem?.title ?? current_item?.title ?? session.title}
+                                    view={documentView}
+                                    media={mediaState}
+                                />
+                                <div
+                                    className={cn(
+                                        'absolute top-5 right-6 z-10',
+                                        idle && 'pointer-events-none',
+                                    )}
+                                >
+                                    {controls}
+                                </div>
+                            </div>
                         ) : stage === 'document' ? (
                             <div className="relative flex min-h-[24rem] min-w-0 flex-1 flex-col lg:min-h-0">
                                 <ChamberDocument item={packItem} view={documentView} className="min-h-0 flex-1" />

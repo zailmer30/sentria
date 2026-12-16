@@ -48,6 +48,7 @@ class DocumentResource
             'processing_status_label' => $currentVersion?->processing_status?->label(),
             'submitted_at' => $document->submitted_at?->toIso8601String(),
             'author' => $document->authorName(),
+            'co_authors' => $document->coAuthorNames(),
             'committee' => $committee?->name,
             'archived_at' => $document->archived_at?->toIso8601String(),
             'deleted_at' => $document->deleted_at?->toIso8601String(),

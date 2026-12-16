@@ -17,12 +17,15 @@ class HallDisplayChanged implements ShouldBroadcastNow
 
     /**
      * @param  array{zoom: float, page: int, relative_x: float, relative_y: float}|null  $view
+     * @param  array{playing: bool, position_seconds: float, updated_at: string, muted: bool}|null  $media
      */
     public function __construct(
         public LegislativeSession $session,
         public string $stage,
         public ?string $agendaItemId = null,
         public ?array $view = null,
+        public ?string $attachmentId = null,
+        public ?array $media = null,
     ) {}
 
     /**
@@ -49,7 +52,9 @@ class HallDisplayChanged implements ShouldBroadcastNow
             'session_id' => $this->session->getKey(),
             'stage' => $this->stage,
             'agenda_item_id' => $this->agendaItemId,
+            'attachment_id' => $this->attachmentId,
             'view' => $this->view,
+            'media' => $this->media,
         ];
     }
 }

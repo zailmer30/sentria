@@ -1061,7 +1061,7 @@ class AgendaService
      */
     private function createTemplateItem(LegislativeSession $session, array $entry, int $position, ?string $parentId): AgendaItem
     {
-        return AgendaItem::query()->create([
+        $item = AgendaItem::query()->create([
             'session_id' => $session->getKey(),
             'parent_id' => $parentId,
             'position' => $position,
@@ -1073,6 +1073,10 @@ class AgendaService
             'requires_vote' => false,
             'time_allotment_minutes' => $entry['time_allotment_minutes'] ?? 5,
         ]);
+
+        app(AgendaAttachmentService::class)->autoAttachDefaultsForItem($session, $item);
+
+        return $item;
     }
 
     private function convocationDescription(LegislativeSession $session): string

@@ -32,6 +32,7 @@ use Spatie\ModelStates\HasStates;
  * @property Confidentiality $confidentiality
  * @property string|null $enacting_clause
  * @property string|null $external_author
+ * @property list<string>|null $co_authors
  * @property int|null $proposed_effectivity
  * @property string|null $explanatory_note
  * @property int|null $current_reading
@@ -85,6 +86,7 @@ class Document extends Model implements Auditable
             'archived_at' => 'datetime',
             'sealed_at' => 'datetime',
             'is_public' => 'boolean',
+            'co_authors' => 'array',
             'tags' => 'array',
             'version_count' => 'integer',
         ];
@@ -121,6 +123,46 @@ class Document extends Model implements Auditable
         }
 
         return $this->relationLoaded('author') ? $this->author?->display_name : null;
+    }
+
+    /**
+     * Ordered list of co-authors, trimmed and deduplicated case-insensitively.
+     *
+     * @return list<string>
+     */
+    public function coAuthorNames(): array
+    {
+        $raw = $this->co_authors;
+
+        if (! is_array($raw)) {
+            return [];
+        }
+
+        $seen = [];
+        $names = [];
+
+        foreach ($raw as $entry) {
+            if (! is_string($entry)) {
+                continue;
+            }
+
+            $trimmed = trim($entry);
+
+            if ($trimmed === '') {
+                continue;
+            }
+
+            $lower = mb_strtolower($trimmed);
+
+            if (isset($seen[$lower])) {
+                continue;
+            }
+
+            $seen[$lower] = true;
+            $names[] = $trimmed;
+        }
+
+        return $names;
     }
 
     /** @return BelongsTo<User, $this> */
