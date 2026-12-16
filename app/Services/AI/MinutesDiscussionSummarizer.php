@@ -70,6 +70,62 @@ class MinutesDiscussionSummarizer
     }
 
     /**
+     * Summarize a single agenda item's speech turns for targeted regeneration.
+     *
+     * @param  list<array{text: string, speaker: string|null, attributed: bool, language: string|null}>  $turns
+     * @return array{paragraph: string|null, model: string|null, skipped: bool, reason: string|null}
+     */
+    public function summarizeItem(AgendaItem $item, array $turns): array
+    {
+        if ($turns === []) {
+            return [
+                'paragraph' => null,
+                'model' => null,
+                'skipped' => true,
+                'reason' => 'no_speech',
+            ];
+        }
+
+        if (! filled(config('sentria.ai.api_key'))) {
+            return [
+                'paragraph' => null,
+                'model' => null,
+                'skipped' => true,
+                'reason' => 'chat_unavailable',
+            ];
+        }
+
+        $title = trim(($item->item_number !== null && $item->item_number !== '' ? $item->item_number.'. ' : '').$item->title);
+
+        try {
+            $result = $this->summarizeTurns($title, $turns);
+        } catch (Throwable) {
+            return [
+                'paragraph' => null,
+                'model' => null,
+                'skipped' => true,
+                'reason' => 'chat_failed',
+            ];
+        }
+
+        if ($result === null) {
+            return [
+                'paragraph' => null,
+                'model' => null,
+                'skipped' => false,
+                'reason' => 'insufficient_speech',
+            ];
+        }
+
+        return [
+            'paragraph' => self::PREFIX.' '.$result['text'],
+            'model' => $result['model'],
+            'skipped' => false,
+            'reason' => null,
+        ];
+    }
+
+    /**
      * @param  list<array{text: string, speaker: string|null, attributed: bool, language: string|null}>  $turns
      * @return array{text: string, model: string}|null
      */

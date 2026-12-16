@@ -165,9 +165,28 @@ return [
         // OpenAI text-embedding-3-* accepts `dimensions`. Gemini/Groq reject it.
         // Leave unset for auto: send only when the model name starts with text-embedding-3-.
         'embedding_send_dimensions' => env('AI_EMBEDDING_SEND_DIMENSIONS'),
-        'chunk_size_tokens' => 800,
-        'chunk_overlap_tokens' => 120,
-        'retrieval_top_k' => 8,
+        'chunk_size_tokens' => (int) env('AI_CHUNK_SIZE_TOKENS', 550),
+        'chunk_overlap_tokens' => (int) env('AI_CHUNK_OVERLAP_TOKENS', 90),
+        'chunk_min_tokens' => (int) env('AI_CHUNK_MIN_TOKENS', 80),
+        'chunk_schema_version' => 2,
+        'embedding_batch_size' => (int) env('AI_EMBEDDING_BATCH_SIZE', 32),
+        'retrieval_top_k' => (int) env('AI_RETRIEVAL_TOP_K', 8),
+        'retrieval_candidates' => (int) env('AI_RETRIEVAL_CANDIDATES', 32),
+        'retrieval_rrf_k' => (int) env('AI_RETRIEVAL_RRF_K', 60),
+        'retrieval_min_similarity' => (float) env('AI_RETRIEVAL_MIN_SIMILARITY', 0.25),
+        'retrieval_max_chunks_per_document' => (int) env('AI_RETRIEVAL_MAX_CHUNKS_PER_DOC', 3),
+        'retrieval_focus_slots' => (int) env('AI_RETRIEVAL_FOCUS_SLOTS', 5),
+        'retrieval_neighbor_expansion' => filter_var(env('AI_RETRIEVAL_NEIGHBOR_EXPANSION', true), FILTER_VALIDATE_BOOLEAN),
+        'retrieval_neighbor_max_chars' => (int) env('AI_RETRIEVAL_NEIGHBOR_MAX_CHARS', 4500),
+        'history_max_messages' => (int) env('AI_HISTORY_MAX_MESSAGES', 6),
+        'query_rewrite_enabled' => filter_var(env('AI_QUERY_REWRITE_ENABLED', true), FILTER_VALIDATE_BOOLEAN),
+        'reranker' => [
+            'driver' => env('AI_RERANKER_DRIVER', 'heuristic'),
+            'base_url' => env('AI_RERANKER_BASE_URL'),
+            'api_key' => env('AI_RERANKER_API_KEY'),
+            'model' => env('AI_RERANKER_MODEL', 'rerank-v3.5'),
+            'timeout' => (int) env('AI_RERANKER_TIMEOUT', 15),
+        ],
         // Strings that must never appear in model output (tests / optional production guard).
         'protected_response_strings' => array_values(array_filter([
             env('SENTRIA_PROTECTED_RESPONSE_SECRET'),
@@ -179,6 +198,7 @@ return [
         'driver' => env('OCR_DRIVER', 'null'),
         'tesseract_bin' => env('OCR_TESSERACT_BIN', '/usr/bin/tesseract'),
         'pdftoppm_bin' => env('OCR_PDFTOPPM_BIN', '/usr/bin/pdftoppm'),
+        'languages' => env('OCR_LANGUAGES', 'eng+tgl'),
     ],
 
     'transcription' => [

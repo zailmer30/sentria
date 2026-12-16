@@ -23,7 +23,9 @@
         .body h3 { font-size: 11pt; margin: 8pt 0 2pt; }
         .body p { margin: 0 0 6pt; }
         .body ul, .body ol { margin: 0 0 8pt 16pt; padding: 0; }
-        .body li { margin: 0 0 2pt; }
+        .body li { margin: 0 0 3pt; }
+        .body ul ul, .body ol ul { margin: 3pt 0 6pt 14pt; list-style-type: none; }
+        .body ul ul li, .body ol ul li { margin: 2pt 0; font-size: 10.5pt; line-height: 1.4; }
     </style>
 </head>
 <body>

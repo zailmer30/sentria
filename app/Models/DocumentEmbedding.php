@@ -28,6 +28,9 @@ class DocumentEmbedding extends Model
     /** @var list<string> */
     protected $guarded = ['id'];
 
+    /** @var list<string> */
+    protected $hidden = ['chunk_tsv'];
+
     /**
      * @return array<string, string>
      */
@@ -36,6 +39,7 @@ class DocumentEmbedding extends Model
         return [
             'embedding' => Vector::class,
             'chunk_index' => 'integer',
+            'chunk_version' => 'integer',
             'token_count' => 'integer',
             'page_number' => 'integer',
             'char_start' => 'integer',

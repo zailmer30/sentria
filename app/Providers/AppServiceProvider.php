@@ -10,6 +10,7 @@ use App\Contracts\AI\LegislativeSearchService;
 use App\Contracts\AI\MinutesGenerationService;
 use App\Contracts\AI\RAGService;
 use App\Contracts\AI\RelatedDocumentService;
+use App\Contracts\AI\RerankerService;
 use App\Contracts\AI\TranscriptionService;
 use App\Contracts\Documents\DocumentComparisonService;
 use App\Contracts\Malware\MalwareScanner;
@@ -21,15 +22,20 @@ use App\Services\AI\EmbeddingRelatedDocumentService;
 use App\Services\AI\HashChatCompletionService;
 use App\Services\AI\HashEmbeddingService;
 use App\Services\AI\HeuristicConsistencyCheckService;
+use App\Services\AI\HttpRerankerService;
+use App\Services\AI\HybridLegislativeSearchService;
 use App\Services\AI\LegislativeDocumentSummarizer;
+use App\Services\AI\LegislativeHeuristicReranker;
+use App\Services\AI\LegislativeLifecycleResolver;
 use App\Services\AI\LegislativeMinutesGenerator;
 use App\Services\AI\LegislativeRagService;
 use App\Services\AI\OpenAiCompatibleChatService;
 use App\Services\AI\OpenAiCompatibleEmbeddingService;
+use App\Services\AI\PromptGuardrailService;
 use App\Services\AI\PromptLoader;
+use App\Services\AI\QueryRewriterService;
 use App\Services\AI\StructuredDocumentComparisonService;
 use App\Services\AI\TranscriptionServiceFactory;
-use App\Services\AI\VectorLegislativeSearchService;
 use App\Services\Audit\AuditChainHasher;
 use App\Services\Audit\AuditLogger;
 use App\Services\Branding\AccentPalette;
@@ -119,12 +125,29 @@ class AppServiceProvider extends ServiceProvider
                     new NullOcrService,
                     (string) config('sentria.ocr.tesseract_bin', '/usr/bin/tesseract'),
                     (string) config('sentria.ocr.pdftoppm_bin', '/usr/bin/pdftoppm'),
+                    (string) config('sentria.ocr.languages', 'eng+tgl'),
                 ),
                 default => new NullOcrService,
             };
         });
 
-        $this->app->bind(LegislativeSearchService::class, VectorLegislativeSearchService::class);
+        $this->app->singleton(LegislativeLifecycleResolver::class);
+        $this->app->singleton(PromptGuardrailService::class);
+        $this->app->singleton(QueryRewriterService::class);
+        $this->app->singleton(LegislativeHeuristicReranker::class);
+
+        $this->app->bind(RerankerService::class, function (): RerankerService {
+            $driver = (string) config('sentria.ai.reranker.driver', 'heuristic');
+            $baseUrl = (string) config('sentria.ai.reranker.base_url', '');
+
+            if ($driver === 'http' && $baseUrl !== '') {
+                return $this->app->make(HttpRerankerService::class);
+            }
+
+            return $this->app->make(LegislativeHeuristicReranker::class);
+        });
+
+        $this->app->bind(LegislativeSearchService::class, HybridLegislativeSearchService::class);
         $this->app->bind(DocumentSummarizationService::class, LegislativeDocumentSummarizer::class);
         $this->app->bind(RAGService::class, LegislativeRagService::class);
         $this->app->bind(RelatedDocumentService::class, EmbeddingRelatedDocumentService::class);

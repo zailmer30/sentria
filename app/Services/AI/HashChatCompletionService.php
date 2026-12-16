@@ -22,6 +22,17 @@ class HashChatCompletionService implements ChatCompletionService
             return $this->summarizeDocument($messages, $options);
         }
 
+        if ($mode === 'rewrite') {
+            $rewritten = trim($this->latestUserMessage($messages));
+
+            return new ChatResult(
+                content: $rewritten,
+                model: $this->modelName(),
+                inputTokens: $this->estimateTokens($system, $messages),
+                outputTokens: str_word_count($rewritten),
+            );
+        }
+
         /** @var list<ContextChunk> $chunks */
         $chunks = $options['context_chunks'] ?? [];
 

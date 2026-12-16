@@ -62,13 +62,18 @@ class SessionAssistantController extends Controller
 
         $validated = $request->validate([
             'question' => ['required', 'string', 'min:3', 'max:2000'],
+            'agenda_item' => ['nullable', 'string', 'ulid'],
         ]);
+
+        $agendaItemId = isset($validated['agenda_item']) ? trim((string) $validated['agenda_item']) : '';
+        $focus = $agendaItemId === '' ? null : $this->agendaItemForSession($session, $agendaItemId);
 
         try {
             $result = $this->assistant->ask(
                 user: $user,
                 session: $session,
                 question: $validated['question'],
+                focus: $focus,
             );
         } catch (AuthorizationException) {
             abort(403);
@@ -95,11 +100,24 @@ class SessionAssistantController extends Controller
                         'section_number' => $citation->sectionNumber,
                         'quote' => $citation->quote,
                         'similarity' => $citation->similarity,
-                        'url' => route('documents.show', $citation->documentSlug),
+                        'citation_number' => $citation->citationNumber,
+                        'legislative_status' => $citation->legislativeStatusLabel,
+                        'lifecycle_warning' => $citation->lifecycleWarning,
+                        'url' => route('documents.show', $citation->documentSlug).self::citationQuery($citation),
                     ],
                     $result->citations,
                 ),
             ],
         ]);
+    }
+
+    private static function citationQuery(RagCitation $citation): string
+    {
+        $params = array_filter([
+            'page' => $citation->pageNumber,
+            'section' => $citation->sectionNumber,
+        ], static fn (mixed $value): bool => $value !== null && $value !== '');
+
+        return $params === [] ? '' : '?'.http_build_query($params);
     }
 }

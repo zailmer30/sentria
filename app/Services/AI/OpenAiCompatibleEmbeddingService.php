@@ -3,9 +3,11 @@
 namespace App\Services\AI;
 
 use App\Contracts\AI\EmbeddingService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Throwable;
 
 class OpenAiCompatibleEmbeddingService implements EmbeddingService
 {
@@ -15,6 +17,29 @@ class OpenAiCompatibleEmbeddingService implements EmbeddingService
             return [];
         }
 
+        $batchSize = max(1, (int) config('sentria.ai.embedding_batch_size', 32));
+
+        if (count($texts) <= $batchSize) {
+            return $this->embedBatch($texts);
+        }
+
+        $all = [];
+
+        foreach (array_chunk($texts, $batchSize) as $batch) {
+            foreach ($this->embedBatch($batch) as $vector) {
+                $all[] = $vector;
+            }
+        }
+
+        return $all;
+    }
+
+    /**
+     * @param  list<string>  $texts
+     * @return list<list<float>>
+     */
+    private function embedBatch(array $texts): array
+    {
         $payload = [
             'model' => $this->modelName(),
             'input' => $texts,
@@ -27,6 +52,13 @@ class OpenAiCompatibleEmbeddingService implements EmbeddingService
         try {
             $response = Http::withToken($this->embeddingApiKey())
                 ->timeout(120)
+                ->retry(
+                    2,
+                    500,
+                    static fn (Throwable $exception): bool => $exception instanceof ConnectionException
+                        || ($exception instanceof RequestException && in_array($exception->response?->status(), [429, 500, 502, 503, 504], true)),
+                    throw: false,
+                )
                 ->post($this->embeddingBaseUrl().'/embeddings', $payload)
                 ->throw();
         } catch (RequestException $exception) {

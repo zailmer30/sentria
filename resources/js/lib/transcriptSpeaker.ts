@@ -22,6 +22,7 @@ export function segmentIsEdited(segment: TranscriptSegment): boolean {
     if (
         segment.original_speaker !== undefined ||
         segment.original_speaker_id !== undefined ||
+        segment.original_speaker_guest_id !== undefined ||
         segment.original_attributed !== undefined
     ) {
         const originalAttributed = segment.original_attributed ?? true;
@@ -35,9 +36,20 @@ export function segmentIsEdited(segment: TranscriptSegment): boolean {
             return true;
         }
 
+        if ((segment.speaker_guest_id ?? null) !== (segment.original_speaker_guest_id ?? null)) {
+            return true;
+        }
+
         if ((segment.speaker ?? null) !== (segment.original_speaker ?? null)) {
             return true;
         }
+    }
+
+    if (
+        segment.original_agenda_item_id !== undefined &&
+        (segment.agenda_item_id ?? null) !== (segment.original_agenda_item_id ?? null)
+    ) {
+        return true;
     }
 
     return segment.is_edited === true;

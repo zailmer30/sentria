@@ -341,6 +341,8 @@ Route::middleware(['auth'])->group(function (): void {
     Route::post('minutes/{minute}/finalize', [MinutesController::class, 'finalize'])->name('minutes.finalize');
     Route::post('minutes/{minute}/archive', [MinutesController::class, 'archive'])->name('minutes.archive');
     Route::post('minutes/{minute}/confirm-suggestion', [MinutesController::class, 'confirmSuggestion'])->name('minutes.confirm-suggestion');
+    Route::post('minutes/{minute}/agenda/{agendaItem}/regenerate-summary', [MinutesController::class, 'regenerateAgendaSummary'])
+        ->name('minutes.agenda.regenerate-summary');
 
     Route::get('ordinances/{ordinance}/history', [LegislativeHistoryController::class, 'forOrdinance'])
         ->name('ordinances.history');
@@ -367,6 +369,7 @@ Route::middleware(['auth'])->group(function (): void {
         ->middleware('throttle:ai-ask')
         ->name('ai.ask');
     Route::get('ai/conversations/{conversation}', [AiController::class, 'show'])->name('ai.conversations.show');
+    Route::delete('ai/conversations/{conversation}', [AiController::class, 'destroy'])->name('ai.conversations.destroy');
 
     Route::post('private-notes', [PrivateNoteController::class, 'store'])->name('private-notes.store');
     Route::put('private-notes/{privateNote}', [PrivateNoteController::class, 'update'])->name('private-notes.update');

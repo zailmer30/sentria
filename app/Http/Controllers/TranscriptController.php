@@ -6,7 +6,6 @@ use App\Http\Requests\Transcripts\CorrectTranscriptSegmentRequest;
 use App\Http\Requests\Transcripts\StoreTranscriptRequest;
 use App\Models\LegislativeSession;
 use App\Models\Transcript;
-use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use App\Services\Sessions\TranscriptService;
 use Illuminate\Http\JsonResponse;
@@ -34,28 +33,7 @@ class TranscriptController extends Controller
             $transcript->load('agendaItem');
         }
 
-        $session->loadMissing('attendance.user');
-
-        $speakers = $session->attendance->isNotEmpty()
-            ? $session->attendance
-                ->filter(fn ($row): bool => is_string($row->user_id) && $row->user_id !== '')
-                ->map(fn ($row): array => [
-                    'id' => $row->user_id,
-                    'display_name' => $row->user?->display_name ?? $row->user_id,
-                ])
-                ->values()
-                ->all()
-            : User::query()
-                ->where('is_seated_member', true)
-                ->where('is_active', true)
-                ->orderBy('display_name')
-                ->get(['id', 'display_name'])
-                ->map(fn (User $member): array => [
-                    'id' => $member->getKey(),
-                    'display_name' => $member->display_name,
-                ])
-                ->values()
-                ->all();
+        $speakerOptions = $this->transcripts->speakerOptionsForSession($session);
 
         return Inertia::render('Sessions/Transcript', [
             'session' => [
@@ -66,8 +44,9 @@ class TranscriptController extends Controller
                 'status_label' => $session->status->label(),
                 'recording_enabled' => (bool) $session->recording_enabled,
             ],
-            'transcript' => $transcript ? $this->serialize($transcript, $user) : null,
-            'roster' => $speakers,
+            'transcript' => $transcript ? $this->transcripts->serializeForUi($transcript, $user) : null,
+            'roster' => $speakerOptions['members'],
+            'guests' => $speakerOptions['guests'],
             'agenda_items' => $session->agendaItems()->orderBy('position')->get(['id', 'item_number', 'title'])->map(
                 fn ($item): array => [
                     'id' => $item->getKey(),
@@ -126,18 +105,31 @@ class TranscriptController extends Controller
         abort_unless($transcript->session_id === $session->getKey(), 404);
 
         $validated = $request->validated();
-        $assigning = array_key_exists('speaker_id', $validated) || $request->boolean('gallery');
+        $assigning = array_key_exists('speaker_id', $validated)
+            || array_key_exists('speaker_guest_id', $validated)
+            || array_key_exists('speaker_name', $validated)
+            || $request->boolean('gallery')
+            || $request->boolean('unassign_speaker');
         $actor = $this->requireUser($request);
         $before = $this->segmentSnapshot($transcript, $segmentIndex);
+
+        $patch = [
+            'text' => $validated['text'],
+            'speaker_id' => $validated['speaker_id'] ?? null,
+            'speaker_guest_id' => $validated['speaker_guest_id'] ?? null,
+            'speaker_name' => $validated['speaker_name'] ?? null,
+            'gallery' => $request->boolean('gallery'),
+            'unassign_speaker' => $request->boolean('unassign_speaker'),
+        ];
+
+        if (array_key_exists('agenda_item_id', $validated)) {
+            $patch['agenda_item_id'] = $validated['agenda_item_id'];
+        }
 
         $updated = $this->transcripts->correctSegment(
             $transcript,
             $segmentIndex,
-            [
-                'text' => $validated['text'],
-                'speaker_id' => $validated['speaker_id'] ?? null,
-                'gallery' => $request->boolean('gallery'),
-            ],
+            $patch,
             $actor,
         );
 
@@ -153,12 +145,16 @@ class TranscriptController extends Controller
             context: [
                 'segment_index' => $segmentIndex,
                 'speaker_id' => $validated['speaker_id'] ?? null,
+                'speaker_guest_id' => $validated['speaker_guest_id'] ?? null,
+                'speaker_name' => $validated['speaker_name'] ?? null,
                 'gallery' => $request->boolean('gallery'),
+                'unassign_speaker' => $request->boolean('unassign_speaker'),
+                'agenda_item_id' => $validated['agenda_item_id'] ?? null,
             ],
         );
 
         return response()->json([
-            'transcript' => $this->serialize($updated, $actor),
+            'transcript' => $this->transcripts->serializeForUi($updated, $actor),
         ]);
     }
 
@@ -200,49 +196,13 @@ class TranscriptController extends Controller
     }
 
     /**
-     * @return array<string, mixed>
-     */
-    private function serialize(Transcript $transcript, ?User $viewer = null): array
-    {
-        $startedAt = $transcript->getAttribute('started_at');
-        $endedAt = $transcript->getAttribute('ended_at');
-        $rawSegments = is_array($transcript->segments) ? $transcript->segments : [];
-        $includeOriginals = $viewer instanceof User && $viewer->can('correct', $transcript);
-
-        $payload = [
-            'id' => $transcript->getKey(),
-            'status' => $transcript->status,
-            'processing_error' => $transcript->processing_error,
-            'source' => $transcript->source,
-            'language' => $transcript->language,
-            'full_text' => $transcript->full_text,
-            'segments' => $this->transcripts->typedSegments($rawSegments, $includeOriginals),
-            'average_confidence' => $transcript->average_confidence,
-            'duration_seconds' => $transcript->duration_seconds,
-            'model' => $transcript->model,
-            'provider' => $transcript->provider,
-            'started_at' => $startedAt instanceof \DateTimeInterface ? $startedAt->format(\DateTimeInterface::ATOM) : null,
-            'ended_at' => $endedAt instanceof \DateTimeInterface ? $endedAt->format(\DateTimeInterface::ATOM) : null,
-            'agenda_item' => $transcript->agendaItem ? [
-                'id' => $transcript->agendaItem->getKey(),
-                'item_number' => $transcript->agendaItem->item_number,
-                'title' => $transcript->agendaItem->title,
-            ] : null,
-        ];
-
-        if ($includeOriginals) {
-            $payload['corrections'] = $this->transcripts->corrections($rawSegments);
-        }
-
-        return $payload;
-    }
-
-    /**
-     * @return array{text: string, speaker: string|null, speaker_id: string|null, attributed: bool}|null
+     * @return array{text: string, speaker: string|null, speaker_id: string|null, speaker_guest_id: string|null, attributed: bool, agenda_item_id: string|null}|null
      */
     private function segmentSnapshot(Transcript $transcript, int $segmentIndex): ?array
     {
-        $segments = is_array($transcript->segments) ? $transcript->segments : [];
+        /** @var mixed $raw */
+        $raw = $transcript->segments;
+        $segments = is_array($raw) ? $raw : [];
 
         foreach ($segments as $segment) {
             if (! is_array($segment) || (int) ($segment['index'] ?? -1) !== $segmentIndex) {
@@ -253,7 +213,9 @@ class TranscriptController extends Controller
                 'text' => (string) ($segment['text'] ?? ''),
                 'speaker' => isset($segment['speaker']) ? (string) $segment['speaker'] : null,
                 'speaker_id' => isset($segment['speaker_id']) ? (string) $segment['speaker_id'] : null,
+                'speaker_guest_id' => isset($segment['speaker_guest_id']) ? (string) $segment['speaker_guest_id'] : null,
                 'attributed' => array_key_exists('attributed', $segment) ? (bool) $segment['attributed'] : true,
+                'agenda_item_id' => isset($segment['agenda_item_id']) ? (string) $segment['agenda_item_id'] : null,
             ];
         }
 

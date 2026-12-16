@@ -14,6 +14,7 @@ class TesseractOcrService implements OcrService
         private readonly NullOcrService $fallback,
         private readonly string $binary,
         private readonly string $pdftoppmBinary = '/usr/bin/pdftoppm',
+        private readonly string $languages = 'eng+tgl',
     ) {}
 
     public function extractText(string $absolutePath, string $mime): OcrResult
@@ -82,19 +83,36 @@ class TesseractOcrService implements OcrService
 
     private function runTesseract(string $imagePath): OcrResult
     {
-        $process = new Process([$this->binary, $imagePath, 'stdout', '-l', 'eng']);
-        $process->setTimeout(300);
+        $languages = trim($this->languages) !== '' ? trim($this->languages) : 'eng';
 
-        try {
-            $process->mustRun();
-        } catch (ProcessFailedException) {
+        $output = $this->executeTesseract($imagePath, $languages);
+
+        if ($output === null && $languages !== 'eng') {
+            $output = $this->executeTesseract($imagePath, 'eng');
+        }
+
+        if ($output === null) {
             return $this->fallback->extractText($imagePath, 'image/png');
         }
 
         return new OcrResult(
-            text: trim($process->getOutput()),
+            text: trim($output),
             pages: 1,
             engine: 'tesseract',
         );
+    }
+
+    private function executeTesseract(string $imagePath, string $languages): ?string
+    {
+        $process = new Process([$this->binary, $imagePath, 'stdout', '-l', $languages]);
+        $process->setTimeout(300);
+
+        try {
+            $process->mustRun();
+
+            return $process->getOutput();
+        } catch (ProcessFailedException) {
+            return null;
+        }
     }
 }

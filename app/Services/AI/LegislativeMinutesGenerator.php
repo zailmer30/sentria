@@ -86,12 +86,23 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
         );
         $draft = $this->buildStructuredDraft($session, $voteTallies, $voteWindows, $discussion);
 
+        $generatedAt = now();
+        $discussionSummaries = [];
+
+        foreach (array_keys($discussion->paragraphs) as $itemId) {
+            $discussionSummaries[(string) $itemId] = [
+                'summarized_at' => $generatedAt->toIso8601String(),
+                'model' => $discussion->chatModel,
+            ];
+        }
+
         $metadata = [
             'banner' => self::DRAFT_BANNER,
             'source' => 'official-records',
             'requires_human_verification' => true,
             'vote_tallies' => $voteTallies,
             'discussion_summaries_skipped' => $discussion->skipped,
+            'discussion_summaries' => $discussionSummaries,
         ];
 
         if ($discussion->skipReason !== null) {
@@ -137,6 +148,182 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
         );
 
         return $minutes;
+    }
+
+    /**
+     * Re-summarize a single agenda item from current transcript speech and update
+     * only its discussion line inside the minutes without disturbing other edits.
+     *
+     * @return array{minutes: Minutes, summary: string|null, status: 'updated'|'skipped'|'not_found', reason: string|null}
+     */
+    public function regenerateAgendaSummary(User $actor, Minutes $minutes, AgendaItem $agendaItem): array
+    {
+        if (! $actor->can('update', $minutes)) {
+            throw new AuthorizationException('This action is unauthorized.');
+        }
+
+        $minutes->loadMissing('session');
+        $session = $minutes->session;
+
+        if (! $session instanceof LegislativeSession || $agendaItem->session_id !== $session->getKey()) {
+            throw new InvalidArgumentException('Agenda item does not belong to this minutes session.');
+        }
+
+        $session->loadMissing('agendaItems');
+        $turns = $this->transcriptSlicer->speechForItem($session, $agendaItem);
+        $result = $this->discussions->summarizeItem($agendaItem, $turns);
+
+        if ($result['paragraph'] === null) {
+            return [
+                'minutes' => $minutes,
+                'summary' => null,
+                'status' => 'skipped',
+                'reason' => $result['reason'],
+            ];
+        }
+
+        $updatedContent = $this->replaceAgendaDiscussionLine(
+            (string) $minutes->content,
+            $agendaItem,
+            $result['paragraph'],
+        );
+
+        if ($updatedContent === null) {
+            return [
+                'minutes' => $minutes,
+                'summary' => $result['paragraph'],
+                'status' => 'not_found',
+                'reason' => 'agenda_section_not_found',
+            ];
+        }
+
+        $wasUntouchedDraft = $minutes->status instanceof AiDraft
+            && (string) $minutes->content === (string) $minutes->ai_draft;
+
+        /** @var array<string, mixed> $metadata */
+        $metadata = is_array($minutes->ai_metadata) ? $minutes->ai_metadata : [];
+        /** @var array<string, mixed> $summaries */
+        $summaries = is_array($metadata['discussion_summaries'] ?? null) ? $metadata['discussion_summaries'] : [];
+        $summaries[(string) $agendaItem->getKey()] = [
+            'summarized_at' => now()->toIso8601String(),
+            'model' => $result['model'],
+        ];
+        $metadata['discussion_summaries'] = $summaries;
+        $metadata['discussion_summaries_skipped'] = false;
+        unset($metadata['discussion_summaries_reason']);
+
+        if ($result['model'] !== null) {
+            $metadata['discussion_chat_model'] = $result['model'];
+        }
+
+        if ($wasUntouchedDraft) {
+            $minutes->update([
+                'content' => $updatedContent,
+                'ai_draft' => $updatedContent,
+                'ai_metadata' => $metadata,
+            ]);
+        } else {
+            $minutes->update([
+                'content' => $updatedContent,
+                'ai_metadata' => $metadata,
+                'revision' => $minutes->revision + 1,
+            ]);
+        }
+
+        $fresh = $minutes->fresh() ?? $minutes;
+
+        $this->audit->record(
+            event: 'ai.minutes.agenda_summary_regenerated',
+            category: 'ai',
+            auditable: $fresh,
+            actor: $actor,
+            new: [
+                'agenda_item_id' => $agendaItem->getKey(),
+                'model' => $result['model'],
+            ],
+            message: 'Agenda item discussion summary regenerated from transcript.',
+        );
+
+        return [
+            'minutes' => $fresh,
+            'summary' => $result['paragraph'],
+            'status' => 'updated',
+            'reason' => null,
+        ];
+    }
+
+    private function replaceAgendaDiscussionLine(string $content, AgendaItem $item, string $paragraph): ?string
+    {
+        if (trim($content) === '') {
+            return null;
+        }
+
+        $normalized = str_replace(["\r\n", "\r"], "\n", $content);
+        $lines = explode("\n", $normalized);
+        $inProceedings = false;
+        $targetIndex = null;
+        $itemNumber = trim((string) ($item->item_number ?? ''));
+        $title = trim($item->title);
+
+        foreach ($lines as $index => $line) {
+            $trimmed = trim($line);
+
+            if (preg_match('/^##\s+(.+)$/', $trimmed, $match) === 1) {
+                if (strcasecmp(trim($match[1]), 'Proceedings') === 0) {
+                    $inProceedings = true;
+
+                    continue;
+                }
+
+                if ($inProceedings) {
+                    break;
+                }
+            }
+
+            if (! $inProceedings || ! str_starts_with($line, '- ')) {
+                continue;
+            }
+
+            if ($itemNumber !== '' && preg_match('/^- .*?\s'.preg_quote($itemNumber.'. '.$title, '/').'$/u', $line) === 1) {
+                $targetIndex = $index;
+                break;
+            }
+
+            if (preg_match('/^- .*?\s'.preg_quote($title, '/').'$/u', $line) === 1) {
+                $targetIndex = $index;
+                break;
+            }
+        }
+
+        if ($targetIndex === null) {
+            return null;
+        }
+
+        $newChildLine = '  - '.$paragraph;
+        $childIndex = $targetIndex + 1;
+        $replaced = false;
+
+        while ($childIndex < count($lines)) {
+            $childLine = $lines[$childIndex];
+
+            if (! preg_match('/^\s+[-*]\s+/', $childLine)) {
+                break;
+            }
+
+            if (str_starts_with(ltrim($childLine), '- '.MinutesDiscussionSummarizer::PREFIX)) {
+                $lines[$childIndex] = $newChildLine;
+                $replaced = true;
+                break;
+            }
+
+            $childIndex++;
+        }
+
+        if (! $replaced) {
+            array_splice($lines, $targetIndex + 1, 0, [$newChildLine]);
+        }
+
+        return implode("\n", $lines);
     }
 
     private function sessionEligible(LegislativeSession $session): bool

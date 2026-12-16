@@ -17,5 +17,8 @@ final readonly class RagCitation
         public ?string $sectionHeading,
         public ?string $sectionNumber,
         public ?string $quote,
+        public ?string $citationNumber = null,
+        public ?string $legislativeStatusLabel = null,
+        public ?string $lifecycleWarning = null,
     ) {}
 }
