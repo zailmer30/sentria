@@ -5,6 +5,8 @@ import { useEffect, useRef } from 'react';
 type SessionEchoHandlers = {
     /** Zoom/scroll — applied locally, never reloads. */
     onHallDisplayView?: (payload: Record<string, unknown>) => void;
+    /** Play/pause/seek/mute — applied locally, never reloads. */
+    onHallDisplayMedia?: (payload: Record<string, unknown>) => void;
     /**
      * Document project/hide. When provided, the dashboard applies the stage
      * immediately from the event instead of waiting on an Inertia reload.
@@ -94,6 +96,7 @@ export function useSessionEcho(
                 router.reload({ only: [...hallProps] });
             },
             onHallDisplayView: (payload) => handlersRef.current.onHallDisplayView?.(payload),
+            onHallDisplayMedia: (payload) => handlersRef.current.onHallDisplayMedia?.(payload),
             onRecognition: (payload) => {
                 if (handlersRef.current.onRecognition) {
                     handlersRef.current.onRecognition(payload);

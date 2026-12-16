@@ -82,10 +82,16 @@ class ResolutionController extends Controller
 
     public function store(StoreResolutionRequest $request): RedirectResponse
     {
+        $validated = $request->validated();
+        $year = (int) ($validated['series_year'] ?? now()->year);
+        $number = trim((string) ($validated['resolution_number'] ?? ''));
+
         $resolution = DB::transaction(fn (): Resolution => Resolution::query()->create([
-            ...$request->validated(),
-            'resolution_number' => $this->numbers->allocate(LegislationKind::Resolution),
-            'series_year' => (int) now()->year,
+            ...$validated,
+            'resolution_number' => $number !== ''
+                ? $number
+                : $this->numbers->allocate(LegislationKind::Resolution, $year),
+            'series_year' => $year,
         ]));
 
         return redirect()

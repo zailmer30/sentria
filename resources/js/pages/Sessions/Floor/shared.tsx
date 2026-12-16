@@ -1,4 +1,5 @@
 import type { CommitteeReportDetail } from '@/components/documents/CommitteeReportBody';
+import type { AgendaAttachmentItem, HallMediaState } from '@/lib/mediaAttachments';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { Field, fieldAria } from '@/components/ui/field';
@@ -153,6 +154,7 @@ export type ReadingPackItem = {
     committee_hour_recommendation?: string | null;
     committee_report?: CommitteeReportDetail | null;
     document: ReadingPackDocument | null;
+    attachments?: AgendaAttachmentItem[];
 };
 
 export function referredCommitteeNames(
@@ -277,14 +279,16 @@ export type FloorProps = {
     minutes_corrections?: MinutesCorrectionRow[];
     calendar_docket?: CalendarDocketItem[];
     hall_display?: {
-        stage: 'item' | 'document' | 'report' | 'results';
+        stage: 'item' | 'document' | 'report' | 'results' | 'attachment';
         agenda_item_id: string | null;
+        attachment_id?: string | null;
         view?: {
             zoom: number;
             page: number;
             relative_x: number;
             relative_y: number;
         } | null;
+        media?: HallMediaState | null;
     };
     private_notes: PrivateNoteRow[];
     attendance: {

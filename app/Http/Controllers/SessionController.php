@@ -6,6 +6,7 @@ use App\Enums\ChamberFeed;
 use App\Enums\SessionType;
 use App\Events\SessionStateChanged;
 use App\Http\Requests\Sessions\StartRecessRequest;
+use App\Http\Controllers\Admin\ChamberMediaController;
 use App\Http\Requests\Sessions\StoreSessionRequest;
 use App\Http\Requests\Sessions\UpdateSessionRecordingRequest;
 use App\Http\Requests\Sessions\UpdateSessionRequest;
@@ -13,6 +14,7 @@ use App\Http\Requests\Sessions\UpdateSessionVotingModeRequest;
 use App\Http\Resources\SessionResource;
 use App\Jobs\Sessions\GenerateMinutesDraftJob;
 use App\Models\AgendaItem;
+use App\Models\ChamberMedia;
 use App\Models\Document;
 use App\Models\LegislativeSession;
 use App\Models\User;
@@ -197,10 +199,22 @@ class SessionController extends Controller
             $minutesConsideration = $this->minutesConsideration->bindPayload($session);
         }
 
+        $chamberMediaLibrary = $canManageAgenda
+            ? ChamberMedia::query()
+                ->orderBy('default_position')
+                ->orderBy('created_at')
+                ->get()
+                ->map(fn (ChamberMedia $media): array => ChamberMediaController::serialize($media))
+                ->values()
+                ->all()
+            : [];
+
         return Inertia::render('Sessions/Show', [
             'session' => SessionResource::detail($session, $user instanceof User ? $user : null),
             'quorum' => $this->quorum->forSession($session)->toArray(),
             'agenda_documents' => $agendaDocuments,
+            'chamber_media_library' => $chamberMediaLibrary,
+            'media_max_kilobytes' => (int) config('sentria.media.max_kilobytes', 256000),
             'minutes_consideration' => $minutesConsideration,
             'calendar_docket' => $user instanceof User
                 ? $this->calendar->docket($session, $user)

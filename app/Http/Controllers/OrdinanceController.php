@@ -90,7 +90,7 @@ class OrdinanceController extends Controller
             'ordinance_number' => $number !== ''
                 ? $number
                 : $this->numbers->allocate(LegislationKind::Ordinance),
-            'series_year' => (int) now()->year,
+            'series_year' => (int) ($validated['series_year'] ?? now()->year),
         ]));
 
         return redirect()

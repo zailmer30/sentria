@@ -262,6 +262,7 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
         $lines = explode("\n", $normalized);
         $inProceedings = false;
         $targetIndex = null;
+        $targetIndent = '  ';
         $itemNumber = trim((string) ($item->item_number ?? ''));
         $title = trim($item->title);
 
@@ -280,17 +281,39 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
                 }
             }
 
-            if (! $inProceedings || ! str_starts_with($line, '- ')) {
+            if (! $inProceedings) {
                 continue;
             }
 
-            if ($itemNumber !== '' && preg_match('/^- .*?\s'.preg_quote($itemNumber.'. '.$title, '/').'$/u', $line) === 1) {
+            $isSubBullet = preg_match('/^(\s+)-\s+'.preg_quote($itemNumber, '/').'\s+'.preg_quote($title, '/').'$/u', $line, $subMatch) === 1;
+            if ($itemNumber !== '' && $isSubBullet) {
                 $targetIndex = $index;
+                $targetIndent = $subMatch[1].'  ';
                 break;
             }
 
-            if (preg_match('/^- .*?\s'.preg_quote($title, '/').'$/u', $line) === 1) {
+            $isNumberedTop = preg_match('/^'.preg_quote($itemNumber, '/').'\.\s+'.preg_quote($title, '/').':?$/u', $line) === 1;
+            if ($itemNumber !== '' && $isNumberedTop) {
                 $targetIndex = $index;
+                $targetIndent = str_repeat(' ', strlen($itemNumber.'. '));
+                break;
+            }
+
+            $isLegacyBullet = str_starts_with($line, '- ')
+                && ($itemNumber !== ''
+                    ? preg_match('/^- .*?\s'.preg_quote($itemNumber.'. '.$title, '/').'$/u', $line) === 1
+                    : preg_match('/^- .*?\s'.preg_quote($title, '/').'$/u', $line) === 1);
+            if ($isLegacyBullet) {
+                $targetIndex = $index;
+                $targetIndent = '  ';
+                break;
+            }
+
+            if (preg_match('/^(?:\d+\.\s+|- .*?\s)'.preg_quote($title, '/').':?$/u', $line) === 1) {
+                $targetIndex = $index;
+                $targetIndent = preg_match('/^(\d+\.\s+)/', $line, $numPrefix) === 1
+                    ? str_repeat(' ', strlen($numPrefix[1]))
+                    : '  ';
                 break;
             }
         }
@@ -299,14 +322,19 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
             return null;
         }
 
-        $newChildLine = '  - '.$paragraph;
+        $newChildLine = $targetIndent.'- '.$paragraph;
         $childIndex = $targetIndex + 1;
         $replaced = false;
+        $parentIndentLen = strlen($targetIndent);
 
         while ($childIndex < count($lines)) {
             $childLine = $lines[$childIndex];
 
-            if (! preg_match('/^\s+[-*]\s+/', $childLine)) {
+            if (! preg_match('/^(\s+)[-*]\s+/', $childLine, $indentMatch)) {
+                break;
+            }
+
+            if (strlen($indentMatch[1]) < $parentIndentLen) {
                 break;
             }
 
@@ -521,6 +549,121 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
     }
 
     /**
+     * @return list<string>
+     */
+    private function attendanceLines(LegislativeSession $session): array
+    {
+        if ($session->attendance->isEmpty()) {
+            return ['- No attendance records.'];
+        }
+
+        $present = [];
+        $officialBusiness = [];
+        $excused = [];
+        $absent = [];
+
+        $records = $session->attendance->sortBy(function ($record) use ($session): string {
+            $isPresiding = $record->user_id === $session->presiding_officer_id ? '0' : '1';
+            $name = $record->user !== null ? $record->user->display_name : 'Member';
+
+            return $isPresiding.':'.$name;
+        });
+
+        foreach ($records as $record) {
+            $status = (string) $record->status;
+            $line = $this->formatAttendanceEntry($session, $record->user, $status, $record->checked_in_at, $record->remarks);
+
+            match ($status) {
+                AttendanceStatus::Present->value, AttendanceStatus::Late->value => $present[] = $line,
+                AttendanceStatus::OnOfficialBusiness->value => $officialBusiness[] = $line,
+                AttendanceStatus::Excused->value => $excused[] = $line,
+                AttendanceStatus::Absent->value => $absent[] = $line,
+                default => $present[] = $line,
+            };
+        }
+
+        $lines = ['### PRESENT:'];
+        array_push($lines, ...($present !== [] ? $present : ['- None']));
+
+        if ($officialBusiness !== []) {
+            $lines[] = '';
+            $lines[] = '### ON OFFICIAL BUSINESS:';
+            array_push($lines, ...$officialBusiness);
+        }
+
+        if ($excused !== []) {
+            $lines[] = '';
+            $lines[] = '### EXCUSED:';
+            array_push($lines, ...$excused);
+        }
+
+        $lines[] = '';
+        $lines[] = '### ABSENT:';
+        array_push($lines, ...($absent !== [] ? $absent : ['- None']));
+
+        return $lines;
+    }
+
+    private function formatAttendanceEntry(
+        LegislativeSession $session,
+        ?User $user,
+        string $status,
+        ?Carbon $checkedInAt,
+        ?string $remarks,
+    ): string {
+        $name = $this->formatOfficialName($user);
+        $designation = $this->memberDesignation($session, $user);
+        $line = sprintf('- %s — %s', $name, $designation);
+
+        if ($status === AttendanceStatus::Late->value && $checkedInAt !== null) {
+            $line .= ' (late, checked in '.$this->clock($checkedInAt).')';
+        } elseif ($status !== AttendanceStatus::Present->value) {
+            $cleanRemarks = trim((string) $remarks);
+
+            if ($cleanRemarks !== '') {
+                $line .= ' ('.$cleanRemarks.')';
+            }
+        }
+
+        return $line;
+    }
+
+    private function formatOfficialName(?User $user): string
+    {
+        if (! $user instanceof User) {
+            return 'Honorable MEMBER';
+        }
+
+        $rawName = trim((string) $user->display_name);
+
+        if ($rawName === '') {
+            $rawName = $user->fullName();
+        }
+
+        $stripped = preg_replace('/^(?:Honorable|Hon\.?)\s+/i', '', $rawName) ?? $rawName;
+        $stripped = trim($stripped);
+
+        if ($stripped === '') {
+            return 'Honorable MEMBER';
+        }
+
+        return 'Honorable '.mb_strtoupper($stripped, 'UTF-8');
+    }
+
+    private function memberDesignation(LegislativeSession $session, ?User $user): string
+    {
+        if ($user instanceof User && is_string($user->position_title) && trim($user->position_title) !== '') {
+            return trim($user->position_title);
+        }
+
+        if ($user instanceof User && $user->getKey() === $session->presiding_officer_id) {
+            return 'Presiding Officer';
+        }
+
+        return 'Member';
+    }
+
+    /**
      * @param  list<array{agenda_item_id: string|null, title: string, voting_round: int, yes: int, no: int, abstain: int, inhibit: int, opened_at: string|null, closed_at: string|null}>  $voteTallies
      * @param  array<string, array<int, array{opened: Carbon|null, closed: Carbon|null}>>  $voteWindows
      */
@@ -547,27 +690,7 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
             '## Attendance',
         ];
 
-        foreach ($session->attendance as $record) {
-            $memberName = $record->user !== null ? $record->user->display_name : 'Member';
-            $status = (string) $record->status;
-            $line = sprintf('- %s — %s', $memberName, $status);
-
-            if (in_array($status, [AttendanceStatus::Present->value, AttendanceStatus::Late->value], true)) {
-                $line .= ', checked in '.$this->clock($record->checked_in_at);
-            } else {
-                $remarks = trim((string) $record->remarks);
-
-                if ($remarks !== '') {
-                    $line .= ' ('.$remarks.')';
-                }
-            }
-
-            $lines[] = $line;
-        }
-
-        if ($session->attendance->isEmpty()) {
-            $lines[] = '- No attendance records.';
-        }
+        $lines = array_merge($lines, $this->attendanceLines($session));
 
         $guestLines = $session->guests
             ->map(fn (SessionGuest $guest): string => $guest->minutesLine())
@@ -583,13 +706,11 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
         $lines[] = '## Proceedings';
         $lines = array_merge($lines, $this->proceedingsLines($session, $voteTallies, $voteWindows, $discussion->paragraphs));
 
-        $lines[] = '';
-        $lines[] = '## Motions on Record';
-        $lines = array_merge($lines, $this->motionAnnexLines($session->motions));
-
-        $lines[] = '';
-        $lines[] = '## Official Vote Results (authoritative)';
-        $lines = array_merge($lines, $this->voteAnnexLines($voteTallies));
+        if ($voteTallies !== []) {
+            $lines[] = '';
+            $lines[] = '## Official Vote Results (authoritative)';
+            $lines = array_merge($lines, $this->voteAnnexLines($voteTallies));
+        }
 
         $pending = $session->agendaItems
             ->where('status', '!=', 'completed')
@@ -658,146 +779,234 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
     ): array {
         $lines = [];
         $motionsByItem = $session->motions->groupBy(fn (Motion $motion): string => (string) ($motion->agenda_item_id ?? 'none'));
-        $tallyRoundsByItem = [];
+        $talliesByItem = [];
 
         foreach ($voteTallies as $tally) {
             $key = $tally['agenda_item_id'] ?? 'none';
-            $tallyRoundsByItem[$key][] = $tally['voting_round'];
+            $talliesByItem[$key][] = $tally;
         }
 
         if ($session->agendaItems->isEmpty()) {
             $lines[] = '- No agenda items.';
         }
 
-        foreach ($session->agendaItems as $item) {
+        $items = $session->agendaItems->values();
+        $parentIds = $items
+            ->pluck('parent_id')
+            ->filter(static fn (mixed $id): bool => is_string($id) && $id !== '')
+            ->flip()
+            ->all();
+
+        $topIndent = '   ';
+
+        foreach ($items as $index => $item) {
             $itemId = (string) $item->getKey();
-            $end = $item->completed_at;
-
-            if ($end === null && $item->status === 'in-progress') {
-                $end = $session->adjourned_at ?? $session->actual_end_at;
-            }
-
-            $lines[] = sprintf(
-                '- %s %s. %s',
-                $this->span($item->started_at, $end),
-                $item->item_number ?? '-',
-                $item->title,
+            $itemNumber = trim((string) ($item->item_number ?? ($index + 1)));
+            $isChild = $item->parent_id !== null || str_contains($itemNumber, '.');
+            $hasChildren = isset($parentIds[$itemId]) || $items->contains(
+                static fn (AgendaItem $candidate): bool => $candidate->getKey() !== $item->getKey()
+                    && is_string($candidate->item_number)
+                    && str_starts_with($candidate->item_number, $itemNumber.'.'),
             );
 
             $discussion = $discussionParagraphs[$itemId] ?? null;
+            /** @var Collection<int, Motion> $motions */
+            $motions = $motionsByItem->get($itemId, collect());
+            $itemTallies = $talliesByItem[$itemId] ?? [];
 
-            if (is_string($discussion) && $discussion !== '') {
-                $lines[] = '  - '.$discussion;
+            if ($isChild) {
+                $childIndent = $topIndent.'  ';
+                $lines[] = sprintf('%s- %s %s', $topIndent, $itemNumber, $item->title);
+
+                if (is_string($discussion) && $discussion !== '') {
+                    $lines[] = $childIndent.'- '.$discussion;
+                }
+
+                foreach ($motions as $motion) {
+                    $lines[] = $childIndent.'- '.$this->formatMotionSentence($motion);
+                }
+
+                foreach ($itemTallies as $tally) {
+                    $lines[] = $childIndent.'- '.$this->formatInlineVoteSummary($item, $tally, $voteWindows);
+                }
+
+                continue;
             }
 
-            if ($item->category === 'roll-call') {
-                if ($session->quorum_declared_at !== null) {
-                    $lines[] = '  - Quorum declared '.$this->clock($session->quorum_declared_at);
-                } else {
-                    $lines[] = '  - Quorum not declared';
-                }
+            $topIndent = str_repeat(' ', strlen($itemNumber.'. '));
+            $lines[] = $this->formatTopLevelAgendaLine(
+                $session,
+                $item,
+                $itemNumber,
+                $hasChildren,
+                $motions->isNotEmpty() || $itemTallies !== [] || (is_string($discussion) && $discussion !== ''),
+            );
+
+            if (is_string($discussion) && $discussion !== '') {
+                $lines[] = $topIndent.'- '.$discussion;
             }
 
             if ($item->category === 'approval-minutes' && $item->document_id !== null) {
-                $lines[] = '  - Considered the minutes: '.$item->title;
-
                 $corrections = $item->minutesCorrections ?? collect();
 
                 foreach ($corrections as $correction) {
                     $page = $correction->page_number !== null ? ' p.'.$correction->page_number : '';
-                    $lines[] = '  - Correction'.$page.': "'.$correction->as_written.'" should read "'.$correction->should_read.'"';
+                    $lines[] = $topIndent.'- Correction'.$page.': "'.$correction->as_written.'" should read "'.$correction->should_read.'"';
                 }
             }
-
-            /** @var Collection<int, Motion> $motions */
-            $motions = $motionsByItem->get($itemId, collect());
 
             foreach ($motions as $motion) {
-                $lines[] = '  - '.$this->clock($motion->moved_at).' Motion moved — see Motions on Record';
-
-                if ($motion->seconded_at !== null) {
-                    $lines[] = '  - '.$this->clock($motion->seconded_at).' Motion seconded — see Motions on Record';
-                }
+                $lines[] = $topIndent.'- '.$this->formatMotionSentence($motion);
             }
 
-            $rounds = $tallyRoundsByItem[$itemId] ?? array_keys($voteWindows[$itemId] ?? []);
-            $rounds = array_values(array_unique(array_map('intval', $rounds)));
-            sort($rounds);
-
-            foreach ($rounds as $round) {
-                if ($round < 1) {
-                    continue;
-                }
-
-                $window = $voteWindows[$itemId][$round] ?? [];
-                $opened = $window['opened'] ?? ($item->voting_round === $round ? $item->voting_opened_at : null);
-                $closed = $window['closed'] ?? ($item->voting_round === $round ? $item->voting_closed_at : null);
-                $roundLabel = ' (Round '.$round.')';
-
-                $lines[] = '  - '.$this->clock($opened).' Vote opened'.$roundLabel.' — see Official Vote Results';
-                $lines[] = '  - '.$this->clock($closed).' Vote closed'.$roundLabel.' — see Official Vote Results';
+            foreach ($itemTallies as $tally) {
+                $lines[] = $topIndent.'- '.$this->formatInlineVoteSummary($item, $tally, $voteWindows);
             }
         }
 
         $unassignedMotions = $motionsByItem->get('none', collect());
-        $unassignedRounds = $tallyRoundsByItem['none'] ?? [];
+        $unassignedTallies = $talliesByItem['none'] ?? [];
 
-        if ($unassignedMotions->isNotEmpty() || $unassignedRounds !== []) {
+        if ($unassignedMotions->isNotEmpty() || $unassignedTallies !== []) {
             $lines[] = '- '.self::TIME_NOT_RECORDED.' Unassigned';
 
             foreach ($unassignedMotions as $motion) {
-                $lines[] = '  - '.$this->clock($motion->moved_at).' Motion moved — see Motions on Record';
-
-                if ($motion->seconded_at !== null) {
-                    $lines[] = '  - '.$this->clock($motion->seconded_at).' Motion seconded — see Motions on Record';
-                }
+                $lines[] = '  - '.$this->formatMotionSentence($motion);
             }
 
-            foreach (array_values(array_unique($unassignedRounds)) as $round) {
-                $lines[] = '  - '.self::TIME_NOT_RECORDED.' Vote opened (Round '.$round.') — see Official Vote Results';
-                $lines[] = '  - '.self::TIME_NOT_RECORDED.' Vote closed (Round '.$round.') — see Official Vote Results';
+            foreach ($unassignedTallies as $tally) {
+                $lines[] = sprintf(
+                    '  - Official Vote (Round %d): YES: %d NO: %d ABSTAIN: %d INHIBIT: %d',
+                    $tally['voting_round'],
+                    $tally['yes'],
+                    $tally['no'],
+                    $tally['abstain'],
+                    $tally['inhibit'],
+                );
             }
         }
 
         return $lines;
     }
 
-    /**
-     * @param  Collection<int, Motion>  $motions
-     * @return list<string>
-     */
-    private function motionAnnexLines(Collection $motions): array
+    private function formatTopLevelAgendaLine(
+        LegislativeSession $session,
+        AgendaItem $item,
+        string $itemNumber,
+        bool $hasChildren,
+        bool $hasDetails,
+    ): string {
+        $prefix = $itemNumber.'. ';
+
+        if ($item->category === 'call-to-order') {
+            $at = $item->started_at ?? $session->actual_start_at;
+
+            if ($at instanceof Carbon) {
+                return $prefix.'The session was called to order at '.$this->clock12($at).'.';
+            }
+        }
+
+        if ($item->category === 'roll-call') {
+            $quorum = $session->quorum_declared_at !== null
+                ? 'The Chair declared a quorum.'
+                : 'Quorum was not declared.';
+
+            return $prefix.'The roll call was conducted. '.$quorum;
+        }
+
+        if ($item->category === 'privilege-hour' && ! $hasChildren && ! $hasDetails) {
+            return $prefix.'Privilege Hour: None.';
+        }
+
+        if ($item->category === 'adjournment') {
+            $adjourned = $session->adjourned_at ?? $session->actual_end_at;
+
+            if ($adjourned instanceof Carbon) {
+                return $prefix.'Adjournment: The Chairman declared the session adjourned at '.$this->clock12($adjourned).'.';
+            }
+        }
+
+        $title = trim($item->title);
+
+        if ($hasChildren && ! str_ends_with($title, ':')) {
+            $title .= ':';
+        }
+
+        return $prefix.$title;
+    }
+
+    private function formatMotionSentence(Motion $motion): string
     {
-        if ($motions->isEmpty()) {
-            return ['- None recorded.'];
+        $mover = $motion->mover !== null ? $this->shortHonName($motion->mover) : 'a member';
+        $sentence = 'The '.$mover.' moved: '.trim($motion->text);
+
+        if ($motion->seconded_at !== null && $motion->seconder !== null) {
+            $sentence .= ' (seconded by the '.$this->shortHonName($motion->seconder).')';
+        } elseif ($motion->seconded_at !== null) {
+            $sentence .= ' (seconded)';
         }
 
-        $lines = [];
+        $sentence .= '. '.$this->motionDispositionSentence((string) $motion->status);
 
-        foreach ($motions as $motion) {
-            $moverName = $motion->mover !== null ? $motion->mover->display_name : 'unknown';
-            $parts = [
-                $this->clock($motion->moved_at).' '.$motion->text,
-                'moved by '.$moverName,
-            ];
+        return $sentence;
+    }
 
-            if ($motion->seconded_at !== null) {
-                $seconderName = $motion->seconder !== null ? $motion->seconder->display_name : 'unknown';
-                $parts[] = 'seconded by '.$seconderName.' at '.$this->clock($motion->seconded_at);
-            } else {
-                $parts[] = 'not seconded';
-            }
+    private function shortHonName(User $user): string
+    {
+        $name = trim((string) $user->display_name);
 
-            $parts[] = str_replace('_', ' ', (string) $motion->status);
-
-            if ($motion->disposed_at !== null) {
-                $parts[] = 'disposed '.$this->clock($motion->disposed_at);
-            }
-
-            $lines[] = '- '.$parts[0].' ('.implode('; ', array_slice($parts, 1)).')';
+        if ($name === '') {
+            $name = $user->fullName();
         }
 
-        return $lines;
+        if (preg_match('/^(?:Hon\.|Honorable)\s+/i', $name) === 1) {
+            return $name;
+        }
+
+        return 'Hon. '.$name;
+    }
+
+    private function motionDispositionSentence(string $status): string
+    {
+        return match ($status) {
+            'carried', 'approved' => 'The motion was carried.',
+            'defeated', 'lost', 'rejected' => 'The motion was not carried.',
+            'withdrawn' => 'The motion was withdrawn.',
+            'tabled' => 'The motion was laid on the table.',
+            default => ucfirst(str_replace('_', ' ', $status)).'.',
+        };
+    }
+
+    /**
+     * @param  array{agenda_item_id: string|null, title: string, voting_round: int, yes: int, no: int, abstain: int, inhibit: int, opened_at: string|null, closed_at: string|null}  $tally
+     * @param  array<string, array<int, array{opened: Carbon|null, closed: Carbon|null}>>  $voteWindows
+     */
+    private function formatInlineVoteSummary(AgendaItem $item, array $tally, array $voteWindows): string
+    {
+        $itemId = (string) $item->getKey();
+        $round = $tally['voting_round'];
+        $window = $voteWindows[$itemId][$round] ?? [];
+        $opened = $window['opened'] ?? ($item->voting_round === $round ? $item->voting_opened_at : null);
+        $closed = $window['closed'] ?? ($item->voting_round === $round ? $item->voting_closed_at : null);
+
+        $span = ($opened !== null || $closed !== null)
+            ? ', '.$this->clock($opened).'–'.$this->clock($closed)
+            : '';
+
+        return sprintf(
+            'Official Vote (Round %d%s): YES: %d NO: %d ABSTAIN: %d INHIBIT: %d',
+            $round,
+            $span,
+            $tally['yes'],
+            $tally['no'],
+            $tally['abstain'],
+            $tally['inhibit'],
+        );
+    }
+
+    private function clock12(Carbon $at): string
+    {
+        return $at->copy()->setTimezone(self::DISPLAY_TIMEZONE)->format('g:i A');
     }
 
     /**
@@ -854,14 +1063,5 @@ class LegislativeMinutesGenerator implements MinutesGenerationService
         }
 
         return $at->copy()->setTimezone(self::DISPLAY_TIMEZONE)->toDateString();
-    }
-
-    private function span(?Carbon $start, ?Carbon $end): string
-    {
-        if ($start === null && $end === null) {
-            return self::TIME_NOT_RECORDED;
-        }
-
-        return $this->clock($start).'–'.$this->clock($end);
     }
 }

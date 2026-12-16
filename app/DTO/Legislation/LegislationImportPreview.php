@@ -24,6 +24,11 @@ final readonly class LegislationImportPreview
      */
     public function toArray(): array
     {
+        $warningCount = count(array_filter(
+            [...$this->matched, ...$this->unmatchedRows],
+            static fn (array $row): bool => is_array($row['warnings'] ?? null) && $row['warnings'] !== [],
+        ));
+
         return [
             'matched' => $this->matched,
             'unmatched_rows' => $this->unmatchedRows,
@@ -36,6 +41,7 @@ final readonly class LegislationImportPreview
                 'unmatched_files' => count($this->unmatchedFiles),
                 'duplicates' => count($this->duplicates),
                 'invalid' => count($this->invalid),
+                'warnings' => $warningCount,
             ],
         ];
     }

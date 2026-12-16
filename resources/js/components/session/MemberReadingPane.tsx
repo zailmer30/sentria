@@ -1,5 +1,6 @@
 import { DocumentPdfViewer } from '@/components/documents/DocumentPdfViewer';
 import { CommitteeReportBody } from '@/components/documents/CommitteeReportBody';
+import { MemberAttachmentsSection } from '@/components/session/MemberAttachmentsSection';
 import { Button } from '@/components/ui/button';
 import { Notice } from '@/components/ui/notice';
 import { Panel } from '@/components/ui/panel';
@@ -17,6 +18,7 @@ type MemberReadingPaneProps = {
     currentItemId: string | null;
     followingFloor: boolean;
     onFollowFloor: () => void;
+    activeHallAttachmentId?: string | null;
     /** Extra controls on the navy plate, next to the full-text action. */
     headerActions?: ReactNode;
     className?: string;
@@ -64,6 +66,7 @@ export function MemberReadingPane({
     currentItemId,
     followingFloor,
     onFollowFloor,
+    activeHallAttachmentId = null,
     headerActions,
     className,
 }: MemberReadingPaneProps) {
@@ -271,6 +274,15 @@ export function MemberReadingPane({
                 ) : null}
 
                 {body && !fullTextOpen && !report ? <MeasureBody text={body} /> : null}
+
+                {!fullTextOpen && item?.attachments && item.attachments.length > 0 ? (
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                        <MemberAttachmentsSection
+                            attachments={item.attachments}
+                            activeHallAttachmentId={activeHallAttachmentId}
+                        />
+                    </div>
+                ) : null}
 
                 {report && !fullTextOpen ? (
                     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">

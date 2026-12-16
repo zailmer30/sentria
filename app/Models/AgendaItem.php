@@ -126,6 +126,12 @@ class AgendaItem extends Model implements Auditable
         return $this->hasMany(MinutesCorrection::class)->orderBy('created_at');
     }
 
+    /** @return HasMany<AgendaItemAttachment, $this> */
+    public function attachments(): HasMany
+    {
+        return $this->hasMany(AgendaItemAttachment::class)->orderBy('position');
+    }
+
     /**
      * Whether this voting round was opened as a silent (masked) ballot.
      * Identities stay on the record; the hall and member floors hide them.

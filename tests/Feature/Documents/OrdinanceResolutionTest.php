@@ -124,7 +124,7 @@ it('numbers new ordinances in one continuing sequence across series years', func
     $ordinance = Ordinance::query()->where('document_id', $document->getKey())->firstOrFail();
 
     expect($ordinance->ordinance_number)->toBe('012')
-        ->and($ordinance->series_year)->toBe(2026);
+        ->and($ordinance->series_year)->toBe(1999);
 
     $nextDocument = Document::factory()->ofType(DocumentType::Ordinance)->create();
 
@@ -138,7 +138,46 @@ it('numbers new ordinances in one continuing sequence across series years', func
 
     $next = Ordinance::query()->where('document_id', $nextDocument->getKey())->firstOrFail();
 
-    expect($next->ordinance_number)->toBe('041');
+    expect($next->ordinance_number)->toBe('041')
+        ->and($next->series_year)->toBe(2026);
+});
+
+it('allows backdated series_year and custom resolution_number when storing resolutions', function (): void {
+    $this->travelTo(now()->setDate(2026, 3, 1));
+    $secretariat = legislationActor(UserRole::Secretariat);
+
+    $doc = Document::factory()->ofType(DocumentType::Resolution)->create();
+
+    $this->actingAs($secretariat)
+        ->post(route('resolutions.store'), [
+            'document_id' => $doc->getKey(),
+            'resolution_number' => 'RES-2018-099',
+            'series_year' => 2018,
+            'title' => 'Backdated Resolution',
+            'status' => 'adopted',
+        ])
+        ->assertRedirect();
+
+    $resolution = Resolution::query()->where('document_id', $doc->getKey())->firstOrFail();
+
+    expect($resolution->resolution_number)->toBe('RES-2018-099')
+        ->and($resolution->series_year)->toBe(2018);
+
+    $autoDoc = Document::factory()->ofType(DocumentType::Resolution)->create();
+
+    $this->actingAs($secretariat)
+        ->post(route('resolutions.store'), [
+            'document_id' => $autoDoc->getKey(),
+            'series_year' => 2018,
+            'title' => 'Auto-Numbered 2018 Resolution',
+            'status' => 'adopted',
+        ])
+        ->assertRedirect();
+
+    $auto = Resolution::query()->where('document_id', $autoDoc->getKey())->firstOrFail();
+
+    expect($auto->resolution_number)->toBe('RES-2018-100')
+        ->and($auto->series_year)->toBe(2018);
 });
 
 it('denies board member from managing legislation records', function (): void {

@@ -1,13 +1,21 @@
-import { AgendaBuilderToolbar, AgendaList, type MinutesConsideration } from '@/components/session/AgendaBuilder';
+import {
+    AgendaBuilderToolbar,
+    type AgendaFilterMode,
+    AgendaList,
+    type MinutesConsideration,
+} from '@/components/session/AgendaBuilder';
 import { CalendarDocket } from '@/components/session/CalendarDocket';
 import { QuorumCard, type QuorumSummary } from '@/components/session/QuorumCard';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Panel, PanelHead, PanelTitle } from '@/components/ui/panel';
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { LiveDot, toneForState } from '@/components/ui/status';
 import AppLayout from '@/layouts/AppLayout';
 import { EMPTY_VALUE, useFormatters } from '@/lib/format';
 import { useTranslations } from '@/lib/i18n';
+import type { AgendaAttachmentItem, ChamberMediaItem } from '@/lib/mediaAttachments';
 import { floorPath, preferredFloorPath, sessionDisplayTitle } from '@/lib/sessionFloor';
 import { cn } from '@/lib/utils';
 import type { CalendarDocketItem } from '@/pages/Sessions/Floor/shared';
@@ -71,6 +79,7 @@ type AgendaItem = {
     can_undo?: boolean;
     carried_to?: { id: string; session_number: string; title: string } | null;
     minutes_corrections?: import('@/components/session/MinutesCorrectionsPanel').MinutesCorrectionRow[];
+    attachments?: AgendaAttachmentItem[];
 };
 
 type SessionDetail = {
@@ -100,6 +109,8 @@ type Props = {
         document_type?: string;
         current_reading?: number | null;
     }[];
+    chamber_media_library?: ChamberMediaItem[];
+    media_max_kilobytes?: number;
     calendar_docket?: CalendarDocketItem[];
     minutes_consideration?: MinutesConsideration;
     can: Record<string, boolean>;
@@ -149,6 +160,8 @@ export default function SessionsShow({
     session,
     quorum,
     agenda_documents = [],
+    chamber_media_library = [],
+    media_max_kilobytes = 256000,
     calendar_docket = [],
     minutes_consideration,
     can,
@@ -157,10 +170,28 @@ export default function SessionsShow({
     const { formatDateTime } = useFormatters();
     const { auth } = usePage<PageProps>().props;
     const [pending, setPending] = useState<string | null>(null);
+    const [measuresOpen, setMeasuresOpen] = useState(false);
+    const [agendaFilter, setAgendaFilter] = useState<AgendaFilterMode>('all');
 
     const isLive = toneForState(session.status) === 'live';
     const agendaEditable =
         Boolean(can.manage_agenda) && !['adjourned', 'minutes-for-review', 'finalized', 'archived'].includes(session.status);
+
+    const missingMinutesCount = useMemo(() => {
+        const parentsWithPacket = new Set(
+            session.agenda_items
+                .filter((row) => row.parent_id && (row.document_id || row.document))
+                .map((row) => row.parent_id as string),
+        );
+
+        return session.agenda_items.filter(
+            (row) =>
+                row.category === 'approval-minutes' &&
+                !row.document_id &&
+                !row.document &&
+                !parentsWithPacket.has(row.id),
+        ).length;
+    }, [session.agenda_items]);
 
     const steps = useMemo(
         () =>
@@ -322,11 +353,42 @@ export default function SessionsShow({
 
                 <Panel>
                     <PanelHead sunk>
-                        <PanelTitle>{t('sessions.agenda')}</PanelTitle>
-                        <div className="flex flex-wrap items-center gap-3">
-                            <p className="font-mono text-xs text-ink-faint">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                            <PanelTitle>{t('sessions.agenda')}</PanelTitle>
+                            <Badge variant="secondary" className="tabular">
                                 {t('sessions.agenda_count', { count: session.agenda_items.length })}
-                            </p>
+                            </Badge>
+                            {agendaEditable && missingMinutesCount > 0 ? (
+                                <button
+                                    type="button"
+                                    onClick={() => setAgendaFilter('attention')}
+                                    className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-warning-line)] bg-warning-soft px-2 py-0.5 text-2xs font-medium text-warning transition-all hover:brightness-95"
+                                >
+                                    <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
+                                    {t('sessions.agenda_needs_packet', { count: missingMinutesCount })}
+                                </button>
+                            ) : null}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                                type="button"
+                                size="sm"
+                                variant={calendar_docket.length > 0 ? 'plate' : 'secondary'}
+                                onClick={() => setMeasuresOpen(true)}
+                            >
+                                <ScrollText aria-hidden="true" strokeWidth={1.75} className="size-4" />
+                                <span>{t('sessions.calendar.title')}</span>
+                                <span
+                                    className={cn(
+                                        'tabular rounded-[var(--radius-xs)] px-1.5 py-0.5 font-mono text-2xs font-semibold',
+                                        calendar_docket.length > 0
+                                            ? 'bg-[var(--color-floor-sunk)] text-[var(--color-floor-ink)]'
+                                            : 'bg-canvas-sunk text-ink-muted',
+                                    )}
+                                >
+                                    {calendar_docket.length}
+                                </span>
+                            </Button>
                             {agendaEditable && session.agenda_items.length > 0 ? (
                                 <AgendaBuilderToolbar
                                     sessionId={session.id}
@@ -357,8 +419,12 @@ export default function SessionsShow({
                             sessionId={session.id}
                             items={session.agenda_items}
                             documents={agenda_documents}
+                            libraryItems={chamber_media_library}
+                            mediaMaxKilobytes={media_max_kilobytes}
                             editable={agendaEditable}
                             minutesConsideration={minutes_consideration ?? null}
+                            filter={agendaFilter}
+                            onFilterChange={setAgendaFilter}
                             applyCorrections={
                                 Boolean(can.manage_agenda) &&
                                 ['adjourned', 'minutes-for-review', 'finalized', 'archived'].includes(session.status)
@@ -367,7 +433,34 @@ export default function SessionsShow({
                     )}
                 </Panel>
 
-                <CalendarDocket sessionId={session.id} items={calendar_docket} />
+                <Sheet open={measuresOpen} onOpenChange={setMeasuresOpen}>
+                    <SheetContent
+                        side="right"
+                        className="w-full max-w-xl p-0 sm:max-w-xl"
+                        closeLabel={t('actions.close')}
+                    >
+                        <SheetHeader className="bg-surface-alt pr-12">
+                            <div className="flex items-center gap-2">
+                                <SheetTitle>{t('sessions.calendar.title')}</SheetTitle>
+                                <Badge variant="secondary" className="tabular">
+                                    {calendar_docket.length}
+                                </Badge>
+                            </div>
+                            <SheetDescription>{t('sessions.calendar.sheet_subtitle')}</SheetDescription>
+                        </SheetHeader>
+                        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                            <CalendarDocket
+                                sessionId={session.id}
+                                items={calendar_docket}
+                                embedded
+                                onShowAttachable={() => {
+                                    setMeasuresOpen(false);
+                                    setAgendaFilter('attachable');
+                                }}
+                            />
+                        </div>
+                    </SheetContent>
+                </Sheet>
             </div>
         </AppLayout>
     );

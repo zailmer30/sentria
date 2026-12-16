@@ -41,6 +41,7 @@ const MEMBER_ECHO_PROPS = [
     'assistant',
     'document_link',
     'reading_pack',
+    'hall_display',
     'private_notes',
     'minutes_corrections',
 ];
@@ -65,6 +66,7 @@ export default function BoardMemberFloor({
     session,
     current_item,
     reading_pack = [],
+    hall_display = { stage: 'item', agenda_item_id: null, attachment_id: null },
     private_notes,
     voting,
     quorum,
@@ -223,6 +225,9 @@ export default function BoardMemberFloor({
                             currentItemId={currentId}
                             followingFloor={followingFloor}
                             onFollowFloor={followFloor}
+                            activeHallAttachmentId={
+                                hall_display.stage === 'attachment' ? (hall_display.attachment_id ?? null) : null
+                            }
                             headerActions={
                                 <>
                                     <MemberRaiseMotionButton

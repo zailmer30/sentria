@@ -141,7 +141,7 @@ it('writes an AI-suggested discussion paragraph from chamber speech in the item 
         ->draftFromSession($secretariat, $session->fresh(['agendaItems']))
         ->content;
 
-    expect($content)->toContain('  - '.MinutesDiscussionSummarizer::PREFIX.' Members asked about flood control funding in coastal barangays.')
+    expect($content)->toContain('- '.MinutesDiscussionSummarizer::PREFIX.' Members asked about flood control funding in coastal barangays.')
         ->and($content)->toContain('YES: 1 NO: 0 ABSTAIN: 0 INHIBIT: 0')
         ->and($content)->not->toContain('YES: 99')
         ->and($content)->not->toContain('invented motion')
@@ -638,8 +638,8 @@ it('regenerates a single agenda summary surgically without overwriting manual mi
     $fresh = $minutes->fresh();
 
     expect((string) $fresh->content)
-        ->toContain('  - '.MinutesDiscussionSummarizer::PREFIX.' Corazon Manalo presented updated flood control funding figures.')
-        ->toContain('  - '.MinutesDiscussionSummarizer::PREFIX.' Initial summary text.')
+        ->toContain('- '.MinutesDiscussionSummarizer::PREFIX.' Corazon Manalo presented updated flood control funding figures.')
+        ->toContain('- '.MinutesDiscussionSummarizer::PREFIX.' Initial summary text.')
         ->toContain('Verified by clerk.')
         ->and($fresh->revision)->toBe(3)
         ->and($fresh->ai_metadata['discussion_summaries'][$item->getKey()]['summarized_at'] ?? null)->not->toBeNull();

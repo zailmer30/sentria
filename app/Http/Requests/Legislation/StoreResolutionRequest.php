@@ -29,6 +29,8 @@ class StoreResolutionRequest extends FormRequest
                 )),
                 'unique:resolutions,document_id',
             ],
+            'resolution_number' => ['nullable', 'string', 'max:60', Rule::unique('resolutions', 'resolution_number')],
+            'series_year' => ['nullable', 'integer', 'min:1900', 'max:2100'],
             'title' => ['required', 'string', 'max:500'],
             'purpose' => ['nullable', 'string', 'max:5000'],
             'category' => ['nullable', 'string', 'max:40'],

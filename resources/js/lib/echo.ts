@@ -63,6 +63,7 @@ export function subscribeToSession(
         onAgendaItem?: (payload: Record<string, unknown>) => void;
         onHallDisplay?: (payload: Record<string, unknown>) => void;
         onHallDisplayView?: (payload: Record<string, unknown>) => void;
+        onHallDisplayMedia?: (payload: Record<string, unknown>) => void;
         onRecognition?: (payload: Record<string, unknown>) => void;
         onMinutesCorrections?: (payload: Record<string, unknown>) => void;
     },
@@ -104,6 +105,9 @@ export function subscribeToSession(
     }
     if (handlers.onHallDisplayView) {
         channel.listen('.HallDisplayViewChanged', handlers.onHallDisplayView);
+    }
+    if (handlers.onHallDisplayMedia) {
+        channel.listen('.HallDisplayMediaControlChanged', handlers.onHallDisplayMedia);
     }
     if (handlers.onRecognition) {
         channel.listen('.FloorRecognitionUpdated', handlers.onRecognition);

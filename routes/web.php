@@ -2,8 +2,10 @@
 
 use App\Http\Controllers\Admin\BrandingController;
 use App\Http\Controllers\Admin\ChamberChannelController;
+use App\Http\Controllers\Admin\ChamberMediaController;
 use App\Http\Controllers\Admin\MonitoringController;
 use App\Http\Controllers\Admin\SettingsController;
+use App\Http\Controllers\AgendaAttachmentController;
 use App\Http\Controllers\AgendaItemController;
 use App\Http\Controllers\AiCompareController;
 use App\Http\Controllers\AiController;
@@ -104,6 +106,13 @@ Route::middleware(['auth'])->group(function (): void {
     Route::put('/settings/chamber-channels/device', [ChamberChannelController::class, 'updateDevice'])
         ->name('settings.chamber-channels.device');
 
+    Route::get('/settings/chamber-media', [ChamberMediaController::class, 'index'])->name('settings.chamber-media.index');
+    Route::post('/settings/chamber-media', [ChamberMediaController::class, 'store'])->name('settings.chamber-media.store');
+    Route::put('/settings/chamber-media/{chamberMedia}', [ChamberMediaController::class, 'update'])->name('settings.chamber-media.update');
+    Route::post('/settings/chamber-media/reorder', [ChamberMediaController::class, 'reorder'])->name('settings.chamber-media.reorder');
+    Route::delete('/settings/chamber-media/{chamberMedia}', [ChamberMediaController::class, 'destroy'])->name('settings.chamber-media.destroy');
+    Route::get('/settings/chamber-media/{chamberMedia}/stream', [ChamberMediaController::class, 'stream'])->name('settings.chamber-media.stream');
+
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::put('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::put('/profile/password', [ProfileController::class, 'updatePassword'])->name('profile.password');
@@ -188,8 +197,11 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::get('ordinances/import', [LegislationImportController::class, 'createOrdinance'])->name('ordinances.import.create');
     Route::get('ordinances/import/template', [LegislationImportController::class, 'templateOrdinance'])->name('ordinances.import.template');
+    Route::post('ordinances/import/single', [LegislationImportController::class, 'storeSingleOrdinance'])->name('ordinances.import.single');
     Route::post('ordinances/import', [LegislationImportController::class, 'storeOrdinance'])->name('ordinances.import.store');
     Route::get('ordinances/import/{batch}', [LegislationImportController::class, 'showOrdinance'])->name('ordinances.import.show');
+    Route::get('ordinances/import/{batch}/status', [LegislationImportController::class, 'statusOrdinance'])->name('ordinances.import.status');
+    Route::patch('ordinances/import/{batch}', [LegislationImportController::class, 'updateOrdinance'])->name('ordinances.import.update');
     Route::post('ordinances/import/{batch}', [LegislationImportController::class, 'commitOrdinance'])->name('ordinances.import.commit');
     Route::resource('ordinances', OrdinanceController::class);
     Route::post('ordinances/{ordinance}/signed-copy', [LegislativeSignedCopyController::class, 'storeOrdinance'])
@@ -203,8 +215,11 @@ Route::middleware(['auth'])->group(function (): void {
 
     Route::get('resolutions/import', [LegislationImportController::class, 'createResolution'])->name('resolutions.import.create');
     Route::get('resolutions/import/template', [LegislationImportController::class, 'templateResolution'])->name('resolutions.import.template');
+    Route::post('resolutions/import/single', [LegislationImportController::class, 'storeSingleResolution'])->name('resolutions.import.single');
     Route::post('resolutions/import', [LegislationImportController::class, 'storeResolution'])->name('resolutions.import.store');
     Route::get('resolutions/import/{batch}', [LegislationImportController::class, 'showResolution'])->name('resolutions.import.show');
+    Route::get('resolutions/import/{batch}/status', [LegislationImportController::class, 'statusResolution'])->name('resolutions.import.status');
+    Route::patch('resolutions/import/{batch}', [LegislationImportController::class, 'updateResolution'])->name('resolutions.import.update');
     Route::post('resolutions/import/{batch}', [LegislationImportController::class, 'commitResolution'])->name('resolutions.import.commit');
     Route::resource('resolutions', ResolutionController::class);
     Route::post('resolutions/{resolution}/signed-copy', [LegislativeSignedCopyController::class, 'storeResolution'])
@@ -239,6 +254,11 @@ Route::middleware(['auth'])->group(function (): void {
     Route::post('sessions/{session}/agenda', [AgendaItemController::class, 'store'])->name('sessions.agenda.store');
     Route::put('sessions/{session}/agenda/{agendaItem}', [AgendaItemController::class, 'update'])->name('sessions.agenda.update');
     Route::post('sessions/{session}/agenda/{agendaItem}/documents', [AgendaItemController::class, 'bindDocuments'])->name('sessions.agenda.documents.store');
+    Route::post('sessions/{session}/agenda/{agendaItem}/attachments', [AgendaAttachmentController::class, 'store'])->name('sessions.agenda.attachments.store');
+    Route::put('sessions/{session}/agenda/{agendaItem}/attachments/{attachment}', [AgendaAttachmentController::class, 'update'])->name('sessions.agenda.attachments.update');
+    Route::post('sessions/{session}/agenda/{agendaItem}/attachments/reorder', [AgendaAttachmentController::class, 'reorder'])->name('sessions.agenda.attachments.reorder');
+    Route::delete('sessions/{session}/agenda/{agendaItem}/attachments/{attachment}', [AgendaAttachmentController::class, 'destroy'])->name('sessions.agenda.attachments.destroy');
+    Route::get('sessions/{session}/agenda/{agendaItem}/attachments/{attachment}/stream', [AgendaAttachmentController::class, 'stream'])->name('sessions.agenda.attachments.stream');
     Route::post('sessions/{session}/agenda/{agendaItem}/minutes', [MinutesConsiderationController::class, 'upload'])->name('sessions.agenda.minutes.store');
     Route::post('sessions/{session}/agenda/{agendaItem}/minutes-corrections', [MinutesConsiderationController::class, 'storeCorrection'])->name('sessions.agenda.minutes-corrections.store');
     Route::put('sessions/{session}/agenda/{agendaItem}/minutes-corrections/{correction}', [MinutesConsiderationController::class, 'updateCorrection'])->name('sessions.agenda.minutes-corrections.update');
@@ -330,6 +350,8 @@ Route::middleware(['auth'])->group(function (): void {
     Route::post('sessions/{session}/hall/report', [HallDisplayController::class, 'showReport'])->name('sessions.hall.report');
     Route::post('sessions/{session}/hall/item', [HallDisplayController::class, 'showItem'])->name('sessions.hall.item');
     Route::post('sessions/{session}/hall/results', [HallDisplayController::class, 'showResults'])->name('sessions.hall.results');
+    Route::post('sessions/{session}/hall/attachment', [HallDisplayController::class, 'showAttachment'])->name('sessions.hall.attachment');
+    Route::post('sessions/{session}/hall/media', [HallDisplayController::class, 'updateMediaControl'])->name('sessions.hall.media');
     Route::post('sessions/{session}/hall/view', [HallDisplayController::class, 'updateView'])->name('sessions.hall.view');
 
     Route::resource('minutes', MinutesController::class)->except(['destroy']);

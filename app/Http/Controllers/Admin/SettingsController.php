@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\AgendaItem;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -12,7 +13,13 @@ class SettingsController extends Controller
     public function index(Request $request): Response
     {
         $user = $this->requireUser($request);
-        abort_unless($user->can('settings.viewAny') || $user->can('settings.chamber') || $user->can('transcripts.manage'), 403);
+        abort_unless(
+            $user->can('settings.viewAny')
+            || $user->can('settings.chamber')
+            || $user->can('transcripts.manage')
+            || $user->can('create', AgendaItem::class),
+            403,
+        );
 
         $areas = [
             [
@@ -77,6 +84,15 @@ class SettingsController extends Controller
                 'description' => 'settings.areas.chamber_desc',
                 'href' => '/settings/chamber-channels',
                 'available' => $user->can('settings.viewAny') || $user->can('settings.chamber') || $user->can('transcripts.manage'),
+            ],
+            [
+                'key' => 'chamber_media',
+                'label' => 'settings.areas.chamber_media',
+                'description' => 'settings.areas.chamber_media_desc',
+                'href' => '/settings/chamber-media',
+                'available' => $user->can('settings.viewAny')
+                    || $user->can('settings.chamber')
+                    || $user->can('create', AgendaItem::class),
             ],
             [
                 'key' => 'monitoring',

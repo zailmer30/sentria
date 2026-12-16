@@ -27,6 +27,7 @@ type LinkedDocument = {
     reference_number: string | null;
     status_label?: string;
     author?: string | null;
+    co_authors?: string[];
     committee?: string | null;
 };
 
@@ -315,7 +316,22 @@ export default function ResolutionsShow({
                                                     className="size-7"
                                                     fallbackClassName="text-2xs"
                                                 />
-                                                <p className="text-sm text-ink">{resolution.document.author}</p>
+                                                <div className="min-w-0">
+                                                    <p className="text-sm text-ink">{resolution.document.author}</p>
+                                                    <p className="text-2xs text-ink-subtle">
+                                                        {t('legislation.principal_author')}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                        ) : null}
+                                        {resolution.document.co_authors && resolution.document.co_authors.length > 0 ? (
+                                            <div>
+                                                <p className="text-2xs font-medium tracking-[0.04em] text-ink-subtle uppercase">
+                                                    {t('legislation.co_authors')}
+                                                </p>
+                                                <p className="mt-1 text-sm text-ink">
+                                                    {resolution.document.co_authors.join(', ')}
+                                                </p>
                                             </div>
                                         ) : null}
                                         {resolution.document.committee ? (

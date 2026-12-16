@@ -12,9 +12,10 @@ class LegislationImportCsvParser
     public function __construct(private readonly LegislationCitationNormalizer $normalizer) {}
 
     /**
+     * @param  array<int|string, array<string, mixed>>  $rowOverrides
      * @return list<LegislationImportCsvRow>
      */
-    public function parse(string $absolutePath, LegislationKind $kind): array
+    public function parse(string $absolutePath, LegislationKind $kind, array $rowOverrides = []): array
     {
         $handle = fopen($absolutePath, 'rb');
 
@@ -51,6 +52,12 @@ class LegislationImportCsvParser
                 }
 
                 $mapped = $this->mapRow($headers, $raw);
+                $override = $rowOverrides[$line] ?? $rowOverrides[(string) $line] ?? null;
+
+                if (is_array($override)) {
+                    $mapped = $this->applyOverride($mapped, $override, $numberHeader);
+                }
+
                 $rows[] = $this->hydrate($kind, $line, $mapped, $numberHeader, $seenKeys);
             }
 
@@ -157,7 +164,7 @@ class LegislationImportCsvParser
 
     /**
      * @param  array<string, string>  $mapped
-     * @return array<string, string|null>
+     * @return array<string, mixed>
      */
     private function normalizedFields(
         LegislationKind $kind,
@@ -173,6 +180,8 @@ class LegislationImportCsvParser
             'title' => $title,
             'status' => $status,
             'purpose' => $this->nullable($mapped['purpose'] ?? ''),
+            'author' => $this->nullable($mapped['author'] ?? $mapped['principal_author'] ?? ''),
+            'co_authors' => $this->parseCoAuthors($mapped['co_authors'] ?? $mapped['co-authors'] ?? $mapped['coauthors'] ?? ''),
         ];
 
         foreach ($this->dateColumns($kind) as $column) {
@@ -189,6 +198,75 @@ class LegislationImportCsvParser
         }
 
         return $fields;
+    }
+
+    /**
+     * @param  array<string, string>  $mapped
+     * @param  array<string, mixed>  $override
+     * @return array<string, string>
+     */
+    private function applyOverride(array $mapped, array $override, string $numberHeader): array
+    {
+        foreach ($override as $key => $value) {
+            if (! is_string($key)) {
+                continue;
+            }
+
+            $targetKey = $key === 'number' ? $numberHeader : $key;
+
+            if ($targetKey === 'co_authors' && is_array($value)) {
+                $mapped['co_authors'] = implode('; ', array_filter(array_map(
+                    static fn ($item): string => is_string($item) ? trim($item) : '',
+                    $value,
+                )));
+
+                continue;
+            }
+
+            if ($value === null) {
+                $mapped[$targetKey] = '';
+
+                continue;
+            }
+
+            if (is_scalar($value)) {
+                $mapped[$targetKey] = trim((string) $value);
+            }
+        }
+
+        return $mapped;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function parseCoAuthors(string $raw): array
+    {
+        if (trim($raw) === '') {
+            return [];
+        }
+
+        $seen = [];
+        $names = [];
+
+        foreach (explode(';', $raw) as $part) {
+            $trimmed = trim($part);
+
+            if ($trimmed === '') {
+                continue;
+            }
+
+            $lower = mb_strtolower($trimmed);
+
+            if (isset($seen[$lower])) {
+                continue;
+            }
+
+            $seen[$lower] = true;
+            $names[] = $trimmed;
+        }
+
+        return $names;
     }
 
     /**
